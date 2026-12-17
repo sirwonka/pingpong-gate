@@ -1,4 +1,38 @@
-[tool.ruff]
-target-version = "py311"
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pingpong-gate"
+version = "0.2.0"
+description = "Local five-turn adversarial Git diff & design review gate for llama.cpp, Ollama, and vLLM with validated line citations, isolated worktree pytest verification, and SQLite audit history"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.11"
+dependencies = []
+keywords = ["local-llm", "llama-cpp", "ollama", "gemma", "code-review", "git-diff", "pytest", "developer-tools"]
+
+[project.urls]
+Homepage = "https://sirwonka.github.io/pingpong-gate/"
+Repository = "https://github.com/sirwonka/pingpong-gate"
+Issues = "https://github.com/sirwonka/pingpong-gate/issues"
+
+[project.scripts]
+pingpong-gate = "pingpong_cli:main"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["pingpong_cli.py"]
+
 [tool.pytest.ini_options]
 testpaths = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S"]
+ignore = ["S603", "S607"]
+
+[tool.ruff.lint.per-file-ignores]
+"test_*.py" = ["S101"]

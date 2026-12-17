@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://sirwonka.github.io/pingpong-gate/sitemap.xml

@@ -16,15 +16,11 @@ GOOD = {
 @pytest.mark.parametrize("status,code", [(0, 0), (1, 1), (5, 2)])
 def test_gate(tmp_path, status, code):
     with (
-        patch.object(
-            cli, "turn", return_value=(json.dumps(GOOD), {"total_tokens": 12}, 0)
-        ) as turn,
+        patch.object(cli, "turn", return_value=(json.dumps(GOOD), {"total_tokens": 12}, 0)) as turn,
         patch.object(cli.subprocess, "run") as run,
     ):
         run.return_value.returncode = status
-        assert (
-            cli.main(["--topic", "test", "--out-dir", str(tmp_path), "--gate"]) == code
-        )
+        assert cli.main(["--topic", "test", "--out-dir", str(tmp_path), "--gate"]) == code
         assert turn.call_count == 5
         assert len(next(tmp_path.glob("*/events.jsonl")).read_text().splitlines()) == 8
 
@@ -36,15 +32,8 @@ def test_invalid(bad):
 
 
 def test_preflight(tmp_path):
-    with patch.object(
-        cli, "request", side_effect=[{"prompt": "p"}, {"tokens": [1] * 100}]
-    ) as req:
-        assert (
-            cli.main(
-                ["--topic", "test", "--out-dir", str(tmp_path), "--ctx-limit", "710"]
-            )
-            == 2
-        )
+    with patch.object(cli, "request", side_effect=[{"prompt": "p"}, {"tokens": [1] * 100}]) as req:
+        assert cli.main(["--topic", "test", "--out-dir", str(tmp_path), "--ctx-limit", "710"]) == 2
         assert req.call_count == 2
 
 
@@ -55,11 +44,7 @@ def test_truncated(tmp_path):
         side_effect=[
             {"prompt": "p"},
             {"tokens": [1]},
-            {
-                "choices": [
-                    {"finish_reason": "length", "message": {"content": "partial"}}
-                ]
-            },
+            {"choices": [{"finish_reason": "length", "message": {"content": "partial"}}]},
         ],
     ):
         assert cli.main(["--topic", "test", "--out-dir", str(tmp_path)]) == 2
@@ -129,9 +114,7 @@ def test_history(tmp_path, capsys, drift):
             side_effect=[PATCH, PATCH + "+changed" if drift else PATCH],
         ),
     ):
-        assert cli.main([*opts, "--topic", "check", "--diff", "staged"]) == (
-            2 if drift else 0
-        )
+        assert cli.main([*opts, "--topic", "check", "--diff", "staged"]) == (2 if drift else 0)
     capsys.readouterr()
     assert cli.main([*opts, "--history"]) == 0
     row = json.loads(capsys.readouterr().out)
@@ -175,9 +158,7 @@ def test_file_evidence(tmp_path):
     source = tmp_path / "src.py"
     source.write_bytes(b"\nhello\n")
     opts = ["--topic", "test", "--evidence", str(source), "--out-dir", str(tmp_path)]
-    with patch.object(
-        cli, "turn", return_value=(json.dumps(GOOD), {"total_tokens": 20}, 0)
-    ):
+    with patch.object(cli, "turn", return_value=(json.dumps(GOOD), {"total_tokens": 20}, 0)):
         assert cli.main(opts) == 2
     with patch.object(
         cli,
@@ -199,6 +180,226 @@ def test_ref_integrity():
     with pytest.raises(ValueError):
         cli.validate(response, {"E1": 123})
     with pytest.raises(ValueError):
-        cli.validate(
-            json.dumps({**GOOD, "citations": [{"id": "E1", "line": 999}]}), refs
+        cli.validate(json.dumps({**GOOD, "citations": [{"id": "E1", "line": 999}]}), refs)
+
+
+def test_annotated_line_includes_path_and_number():
+    annotated, refs = cli.annotate(PATCH)
+    assert "[E1 | demo file:11] --- old" in annotated
+    assert "[E2 | demo file:11] +++ new" in annotated
+    assert refs["E2"]["line"] == 11
+
+
+def test_openai_404_fallback_and_non_404_error(tmp_path):
+    import urllib.error
+
+    err_404 = urllib.error.HTTPError(
+        "http://127.0.0.1:8080/apply-template", 404, "Not Found", {}, None
+    )
+    completion = {
+        "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}],
+        "usage": {"total_tokens": 25},
+    }
+    ns = type(
+        "Args",
+        (),
+        {
+            "base_url": cli.BASE,
+            "think": False,
+            "model": "m",
+            "temp": 0.2,
+            "max_tokens": 50,
+            "ctx_limit": 500,
+            "seed": 1,
+        },
+    )()
+    with patch.object(cli, "request", side_effect=[err_404, completion]):
+        ans, usage, _ = cli.turn([{"role": "user", "content": "hi"}], ns, False)
+        assert ans == "ok"
+        assert usage["total_tokens"] == 25
+
+    # Exceeding budget under fallback estimation still raises ValueError
+    ns_tight = type(
+        "Args",
+        (),
+        {
+            "base_url": cli.BASE,
+            "think": False,
+            "model": "m",
+            "temp": 0.2,
+            "max_tokens": 50,
+            "ctx_limit": 90,
+            "seed": 1,
+        },
+    )()
+    with patch.object(cli, "request", side_effect=err_404):
+        with pytest.raises(ValueError, match="context budget"):
+            cli.turn([{"role": "user", "content": "x" * 300}], ns_tight, False)
+
+    # 400 error must still fail closed
+    err_400 = urllib.error.HTTPError(
+        "http://127.0.0.1:8080/apply-template", 400, "Bad Request", {}, None
+    )
+    with patch.object(cli, "request", side_effect=err_400):
+        with pytest.raises(urllib.error.HTTPError):
+            cli.turn([{"role": "user", "content": "hi"}], ns, False)
+
+
+@pytest.mark.parametrize("bad_url", ["file:///etc/passwd", "ftp://example.com", "not-a-url"])
+def test_base_url_validation_rejects_bad_schemes(bad_url):
+    with pytest.raises(ValueError, match="unsupported base URL"):
+        cli.validate_base_url(bad_url)
+    assert cli.main(["--topic", "test", "--base-url", bad_url]) == 2
+
+
+def test_toml_policy_loading_and_banned_patterns(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".pingpong.toml").write_text(
+        'min_citations = 2\nmax_tokens = 400\nbanned_patterns = ["eval\\\\("]\n',
+        encoding="utf8",
+    )
+    policy = cli.load_policy()
+    assert policy["min_citations"] == 2
+    assert policy["max_tokens"] == 400
+
+    # Unknown policy key fails closed
+    bad_cfg = tmp_path / "bad.toml"
+    bad_cfg.write_text("unknown_flag = true\n", encoding="utf8")
+    with pytest.raises(ValueError, match="unknown policy key"):
+        cli.load_policy(str(bad_cfg))
+
+    # Banned pattern in diff forces exit 1 even if model returns PASS with 2 citations
+    src = tmp_path / "app.py"
+    src.write_text("x = 1\ny = eval('1+1')\n", encoding="utf8")
+    resp_one_cit = json.dumps({**GOOD, "citations": ["E1"]})
+    resp_two_cits = json.dumps({**GOOD, "citations": ["E1", "E2"]})
+
+    with patch.object(cli, "turn", return_value=(resp_one_cit, {"total_tokens": 15}, 0)):
+        # Fails min_citations = 2 -> exit 2
+        assert (
+            cli.main(
+                ["--topic", "policy", "--evidence", str(src), "--out-dir", str(tmp_path / "s1")]
+            )
+            == 2
         )
+
+    with patch.object(cli, "turn", return_value=(resp_two_cits, {"total_tokens": 15}, 0)):
+        # Has 2 citations, but matches banned_patterns -> exit 1
+        assert (
+            cli.main(
+                ["--topic", "policy", "--evidence", str(src), "--out-dir", str(tmp_path / "s2")]
+            )
+            == 1
+        )
+
+
+def test_path_scoped_diff(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cli.subprocess.run(["git", "init", "-q"], check=True)
+    cli.subprocess.run(["git", "config", "user.name", "t"], check=True)
+    cli.subprocess.run(["git", "config", "user.email", "t@t.local"], check=True)
+    (tmp_path / "a.py").write_text("a = 1\n", encoding="utf8")
+    (tmp_path / "b.md").write_text("doc\n", encoding="utf8")
+    cli.subprocess.run(["git", "add", "."], check=True)
+    cli.subprocess.run(["git", "commit", "-q", "-m", "init"], check=True)
+
+    (tmp_path / "a.py").write_text("a = 2\n", encoding="utf8")
+    (tmp_path / "b.md").write_text("doc2\n", encoding="utf8")
+    cli.subprocess.run(["git", "add", "."], check=True)
+
+    scoped = cli.read_patch("staged", ["a.py"])
+    assert "a.py" in scoped
+    assert "b.md" not in scoped
+
+
+def test_isolated_worktree_catches_broken_staged_despite_fixed_working(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    cli.subprocess.run(["git", "init", "-q"], check=True)
+    cli.subprocess.run(["git", "config", "user.name", "t"], check=True)
+    cli.subprocess.run(["git", "config", "user.email", "t@t.local"], check=True)
+
+    mod = tmp_path / "calc.py"
+    tst = tmp_path / "test_calc.py"
+    mod.write_text("def add(a, b):\n    return a + b\n", encoding="utf8")
+    tst.write_text(
+        "from calc import add\n\ndef test_add():\n    assert add(2, 3) == 5\n", encoding="utf8"
+    )
+    cli.subprocess.run(["git", "add", "."], check=True)
+    cli.subprocess.run(["git", "commit", "-q", "-m", "init"], check=True)
+
+    # Stage a broken change, then fix it ONLY in the working tree
+    mod.write_text("def add(a, b):\n    return a - b\n", encoding="utf8")
+    cli.subprocess.run(["git", "add", "calc.py"], check=True)
+    mod.write_text("def add(a, b):\n    return a + b\n", encoding="utf8")
+
+    resp = json.dumps({**GOOD, "citations": ["E1"]})
+    with patch.object(cli, "turn", return_value=(resp, {"total_tokens": 20}, 0)):
+        # --isolate must run pytest against HEAD + staged diff (broken!), returning exit 1
+        rc = cli.main(
+            [
+                "--topic",
+                "check staged",
+                "--diff",
+                "staged",
+                "--gate",
+                "--isolate",
+                "--out-dir",
+                str(tmp_path / "sessions"),
+            ]
+        )
+        assert rc == 1
+    # Working tree remains untouched
+    assert "return a + b" in mod.read_text(encoding="utf8")
+
+
+def test_validate_candidate_test_ast_and_gen_test_flow(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    valid = cli.validate_candidate_test("```python\ndef test_ok():\n    assert 1 + 1 == 2\n```")
+    assert "def test_ok():" in valid
+
+    for bad in [
+        "def helper():\n    assert True\n",
+        "def test_no_assert():\n    x = 1\n",
+        "import socket\ndef test_net():\n    assert True\n",
+        "def test_eval():\n    eval('1')\n    assert True\n",
+        "def test_syntax(:\n    pass\n",
+    ]:
+        with pytest.raises((ValueError, SyntaxError)):
+            cli.validate_candidate_test(bad)
+
+    # End-to-end --gen-test --isolate --write-test in real repo
+    cli.subprocess.run(["git", "init", "-q"], check=True)
+    cli.subprocess.run(["git", "config", "user.name", "t"], check=True)
+    cli.subprocess.run(["git", "config", "user.email", "t@t.local"], check=True)
+    mod = tmp_path / "math_mod.py"
+    mod.write_text("def mul(a, b):\n    return a * b\n", encoding="utf8")
+    cli.subprocess.run(["git", "add", "math_mod.py"], check=True)
+    cli.subprocess.run(["git", "commit", "-q", "-m", "init"], check=True)
+
+    mod.write_text("def mul(a, b):\n    return a * b + 0\n", encoding="utf8")
+    cli.subprocess.run(["git", "add", "math_mod.py"], check=True)
+
+    resp_pass = json.dumps({**GOOD, "citations": ["E1"]})
+    cand_src = "from math_mod import mul\n\ndef test_mul_zero():\n    assert mul(3, 0) == 0\n"
+    side_effects = [(resp_pass, {"total_tokens": 20}, 0)] * 5 + [
+        (cand_src, {"total_tokens": 30}, 0)
+    ]
+    out_test = tmp_path / "tests" / "test_generated.py"
+    with patch.object(cli, "turn", side_effect=side_effects):
+        rc = cli.main(
+            [
+                "--topic",
+                "verify mul",
+                "--diff",
+                "staged",
+                "--isolate",
+                "--gen-test",
+                "--write-test",
+                str(out_test),
+                "--out-dir",
+                str(tmp_path / "sessions"),
+            ]
+        )
+        assert rc == 0
+    assert out_test.is_file()
+    assert "test_mul_zero" in out_test.read_text(encoding="utf8")

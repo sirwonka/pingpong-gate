@@ -1,60 +1,180 @@
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PingPong Gate | Local AI Git diff reviews with llama.cpp</title>
-<meta name="description" content="Review Git diffs locally with llama.cpp. Trace findings to changed lines, run pytest and revisit decisions in SQLite.">
-<link rel="canonical" href="https://sirwonka.github.io/pingpong-gate/">
-<meta property="og:title" content="PingPong Gate — Break the idea before the build.">
-<meta property="og:type" content="website"><meta property="og:url" content="https://sirwonka.github.io/pingpong-gate/">
-<meta property="og:description" content="Git diffs, line citations and SQLite history. Five turns on your machine.">
-<meta property="og:image" content="https://sirwonka.github.io/pingpong-gate/preview.png">
-<meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Ccircle cx='5' cy='5' r='5' fill='orangered'/%3E%3C/svg%3E">
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f7f5ed;color:#142c26;font:18px/1.5 Arial,sans-serif}main,nav,footer{width:min(1160px,90%);margin:auto}nav,footer,.row{display:flex;justify-content:space-between;align-items:center;gap:16px}nav{padding:24px 0;border-bottom:1px solid #bac5bc}a{color:inherit;font-weight:bold;text-underline-offset:5px}nav strong{letter-spacing:-1px;font-size:23px}strong i{display:inline-block;background:#fc5529;border-radius:50%;width:17px;height:17px;box-shadow:6px 0 #14382c;margin-right:12px}
-header{display:grid;grid-template-columns:1.15fr 1fr;gap:5%;align-items:center;padding:7% 0}small,button,code,label{font: bold 13px/1.5 Consolas,monospace;letter-spacing:1px}h1,h2,h3,p{margin:0}h1{font-size:clamp(48px,6.6vw,92px);line-height:.96;letter-spacing:-.075em;margin:25px 0}em{color:#c83814;font-style:normal}p{max-width:50ch;margin-bottom:24px}button,.cta{display:inline-block;border:0;background:#153a30;color:white;padding:15px 22px;border-radius:8px;cursor:pointer;text-decoration:none;font-size:16px;letter-spacing:0}button:hover,.cta:hover{background:#ad3416}
-article{background:#103c32;color:#fffdf2;border-radius:24px;padding:6%;box-shadow:0 16px 0 #dae1d6}article small{color:#cfee88}svg{width:100%;margin:22px 0}article p{min-height:84px;font-size:18px;margin:10px 0}article button{background:#d4fa81;color:#14382c;padding:10px 16px}article button:hover{background:white}h2{font-size:clamp(35px,4vw,58px);letter-spacing:-.055em;line-height:1.05;margin-bottom:22px}section,footer{border-top:1px solid #bac5bc;padding:48px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#e3e9df;padding:20px;border-radius:10px}code{letter-spacing:0;font-size:16px}section p{max-width:76ch}.plans{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}.plans div{padding:24px;border:1px solid;border-radius:18px}.plans p{margin:16px 0}
-@media(max-width:800px){header,.plans{grid-template-columns:1fr;gap:36px}header{padding:48px 0}nav strong{font-size:19px}nav a,footer{font-size:14px}h1{font-size:clamp(44px,11vw,68px)}article p{min-height:108px}}
-</style></head>
-<body><nav><strong><i></i>PingPong Gate</strong><a href="https://github.com/sirwonka/pingpong-gate">GitHub ↗</a></nav>
-<main><header><div><small>LOCAL AI REVIEW / PYTHON + LLAMA.CPP</small>
-<h1>Break the idea<br><em>before the<br>build.</em></h1>
-<p>Review your Git diff in five local AI turns. Follow each citation to a changed line and keep your review history in SQLite.</p>
-<a class="cta" href="#start">Run your first review ↓</a></div>
-<article><div class="row"><small>EXAMPLE / CHECKOUT RETRIES</small><small id="count">01 / 05</small></div>
-<svg viewBox="0 0 460 210" role="img" aria-label="A rally across a table tennis court">
-<rect x="6" y="6" width="448" height="198" rx="8" fill="#14614f" stroke="#d5e6ce" stroke-width="3"/>
-<path d="M6 105H454M230 6V204" stroke="#d5e6ce" stroke-width="2"/><path d="M230 0V210" stroke="#fff" stroke-dasharray="4 4" stroke-width="6"/>
-<path d="M44 156L134 46 239 160 329 45 416 152" stroke="#e1ffae" stroke-width="3" stroke-dasharray="6 6" fill="none"/>
-<g fill="#dcfa96"><circle cx="44" cy="156" r="7"/><circle cx="134" cy="46" r="7"/><circle cx="239" cy="160" r="7"/><circle cx="329" cy="45" r="7"/><circle cx="416" cy="152" r="7"/></g>
-<circle id="ball" cx="44" cy="156" r="17" fill="#ff5828" stroke="white" stroke-width="4"/></svg>
-<div aria-live="polite"><small id="role">INTERROGATOR</small><p id="line">A payment succeeds, but the response times out. What stops a retry from charging the customer twice?</p></div>
-<div class="row"><small>SIMULATED REVIEW</small><button id="next">Next turn →</button></div></article></header>
-<section id="trace"><small>EXAMPLE FINDING / CHECKOUT RETRIES</small>
-<h2>See the line behind the verdict.</h2>
-<pre><code>HOLD   checkout.py:42   ·   new line
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none';" />
+  <title>PingPong Gate v0.2 — Break the Idea Before the Build | Local LLM Git Diff &amp; Pytest Gate</title>
+  <meta name="description" content="Zero-dependency local 5-turn adversarial Git diff &amp; design review gate for llama.cpp, Ollama, and vLLM with [E## | file:line] citations, isolated worktree pytest, and SQLite history." />
+  <meta name="theme-color" content="#0b0f17" />
+  <link rel="canonical" href="https://sirwonka.github.io/pingpong-gate/" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23fb923c'/%3E%3C/svg%3E" />
+
+  <!-- OpenGraph -->
+  <meta property="og:title" content="PingPong Gate v0.2 — Break the Idea Before the Build" />
+  <meta property="og:description" content="Five-turn local AI Git diff review with [E## | file:line] citations, isolated worktree pytest, TOML policies, and SQLite audit history." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://sirwonka.github.io/pingpong-gate/" />
+  <meta property="og:image" content="https://sirwonka.github.io/pingpong-gate/preview.png" />
+  <meta property="og:image:width" content="1280" />
+  <meta property="og:image:height" content="640" />
+  <meta property="og:image:alt" content="PingPong Gate v0.2 — Local 5-Turn Adversarial Git Diff &amp; Design Review Gate" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="PingPong Gate v0.2 — Local AI Git Diff &amp; Pytest Gate" />
+  <meta name="twitter:description" content="Zero-dependency 5-turn adversarial review for llama.cpp, Ollama &amp; vLLM with isolated worktree pytest verification." />
+  <meta name="twitter:image" content="https://sirwonka.github.io/pingpong-gate/preview.png" />
+
+  <!-- Structured Data -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "PingPong Gate",
+    "softwareVersion": "0.2.0",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Linux, macOS, Windows",
+    "license": "https://opensource.org/licenses/Apache-2.0",
+    "url": "https://sirwonka.github.io/pingpong-gate/",
+    "codeRepository": "https://github.com/sirwonka/pingpong-gate",
+    "keywords": "python, local-llm, llama-cpp, ollama, gemma, ai-code-review, git-diff, pytest, developer-tools",
+    "description": "Zero-dependency local five-turn adversarial Git diff and design review gate with validated line citations, isolated git worktree pytest execution, TOML policies, and SQLite audit history.",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
+
+  <link rel="stylesheet" href="styles.css" />
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <nav class="nav">
+    <div class="container nav-inner">
+      <a class="brand" href="https://sirwonka.github.io/pingpong-gate/"><span class="dot"></span>PingPong Gate</a>
+      <div class="nav-links">
+        <a href="#trace">Line Citations</a>
+        <a href="#v020">v0.2.0 Gates</a>
+        <a href="https://github.com/sirwonka/pingpong-gate">GitHub</a>
+      </div>
+    </div>
+  </nav>
+
+  <header class="hero">
+    <div class="container hero-grid">
+      <div>
+        <div class="badge">Apache-2.0 • Zero Dependencies • llama.cpp / Ollama / vLLM</div>
+        <h1>Break the idea <em>before</em> the build.</h1>
+        <p class="subtitle">
+          Five local adversarial turns challenge your architecture or staged Git diff, resolve every verdict to a real changed line, and verify fixes inside an isolated <code>git worktree</code>.
+        </p>
+
+        <div class="cta-row">
+          <a class="btn primary" href="https://github.com/sirwonka/pingpong-gate">View on GitHub</a>
+          <div class="copy-box">
+            <code id="install-cmd">uvx --from git+https://github.com/sirwonka/pingpong-gate pingpong-gate --diff staged --topic "Audit diff" --isolate --gate</code>
+            <button id="copy-btn" class="copy-btn" type="button">Copy</button>
+          </div>
+        </div>
+      </div>
+
+      <article class="rally-card">
+        <div class="rally-head">
+          <span class="mono-label">EXAMPLE / CHECKOUT RETRIES</span>
+          <span id="count" class="mono-label">01 / 05</span>
+        </div>
+
+        <svg class="court" viewBox="0 0 460 210" role="img" aria-label="A five-turn adversarial rally across a table tennis court">
+          <rect x="6" y="6" width="448" height="198" rx="10" fill="#0d1828" stroke="#263854" stroke-width="2.5" />
+          <path d="M6 105H454M230 6V204" stroke="#1e2d45" stroke-width="2" />
+          <path d="M230 0V210" stroke="#38bdf8" stroke-dasharray="4 4" stroke-width="4" opacity="0.6" />
+          <path d="M44 156L134 46 239 160 329 45 416 152" stroke="#34d399" stroke-width="3" stroke-dasharray="6 6" fill="none" />
+          <g fill="#38bdf8">
+            <circle cx="44" cy="156" r="6" />
+            <circle cx="134" cy="46" r="6" />
+            <circle cx="239" cy="160" r="6" />
+            <circle cx="329" cy="45" r="6" />
+            <circle cx="416" cy="152" r="6" />
+          </g>
+          <circle id="ball" cx="44" cy="156" r="14" fill="#fb923c" stroke="#f8fafc" stroke-width="3" />
+        </svg>
+
+        <div class="turn-box" aria-live="polite">
+          <div id="role" class="turn-role">INTERROGATOR</div>
+          <p id="line" class="turn-line">A payment succeeds, but the response times out. What stops a retry from charging the customer twice?</p>
+        </div>
+
+        <div class="rally-foot">
+          <span class="mono-label">SIMULATED REVIEW</span>
+          <button id="next" class="btn-step" type="button">Next turn &rarr;</button>
+        </div>
+      </article>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="trace" class="section">
+      <div class="mono-label">DETERMINISTIC PROVENANCE</div>
+      <h2>See the exact line behind every verdict.</h2>
+      <div class="code-card">
+        <pre><code><span class="warn">HOLD</span>   [E42 | checkout.py:42]   &middot;   new line
 + charge(order.total)
 
 Risk   A timeout can trigger a second charge.
 Test   Retry the same order after provider acceptance.</code></pre>
-<p>The CLI checks citation IDs against the captured diff and supplies the original line text. You decide whether the line supports the finding.</p></section>
-<section id="start"><h2>Five turns on your machine.</h2>
-<p>Start llama-server on 127.0.0.1:8080 with a chat model. With Git and Python 3.11+ installed, run the Solo CLI for free.</p>
-<pre><code>git clone https://github.com/sirwonka/pingpong-gate.git
-cd pingpong-gate
-python pingpong_cli.py --topic "Can checkout retries double-charge?"</code></pre>
-<h3>Review your staged changes</h3>
-<p>After staging a text change in the checkout, run these commands. Use <code>--diff working</code> for unstaged edits to tracked files.</p>
-<pre><code>python pingpong_cli.py --diff staged --topic "What could regress?"
-python pingpong_cli.py --history</code></pre>
-<p>Use <code>--show REVIEW_ID</code> to reopen a verdict offline. Add <code>--gate</code> to a review in a trusted project to require a passing pytest suite. Tests run on the working tree. Keep your local sessions private.</p>
-<a href="https://github.com/sirwonka/pingpong-gate#readme">Read the CLI guide ↗</a></section>
-<!--plans--></main><footer>PingPong Gate · sirwonka<a href="https://github.com/sirwonka/pingpong-gate/issues">Report an issue ↗</a></footer>
-<script>
-const el=id=>document.getElementById(id), turns=[
-[44,156,"INTERROGATOR",el("line").textContent],
-[134,46,"ARCHITECT","Generate a unique request key and store the charge result so a retry can reuse it."],
-[239,160,"INTERROGATOR","Two workers see an empty cache at the same time. Both submit a charge before either stores a result."],
-[329,45,"ARCHITECT","Reserve the key with a unique database constraint. Send the same key to a provider that supports idempotency."],
-[416,152,"REVIEWER / HOLD","Test two concurrent retries and a crash after provider acceptance. Verify one charge and one recoverable result."]];
-let i=0;el("next").onclick=()=>{i=(i+1)%5;const [x,y,r,t]=turns[i];el("ball").setAttribute("cx",x);el("ball").setAttribute("cy",y);el("role").textContent=r;el("line").textContent=t;el("count").textContent="0"+(i+1)+" / 05";el("next").textContent=i===4?"Replay ↺":"Next turn →"}
-</script></body></html>
+      </div>
+      <p class="lead">
+        Snapshot lines are tagged <code>[E## | path:line]</code> so local models never confuse citation IDs with line numbers. Unknown, duplicate, or out-of-range citations fail closed with exit code <code>2</code>.
+      </p>
+    </section>
+
+    <section id="v020" class="section">
+      <div class="mono-label">WHAT'S NEW IN v0.2.0</div>
+      <h2>Built for real Git workflows, not toy demos.</h2>
+      <div class="grid">
+        <article class="card">
+          <h3>Isolated Worktree Gate (<code>--isolate</code>)</h3>
+          <p>Runs <code>pytest</code> in a detached <code>git worktree</code> matching <code>HEAD + staged diff</code> so unstaged working-tree edits never mask a broken commit.</p>
+        </article>
+        <article class="card">
+          <h3>Candidate Test Synthesis (<code>--gen-test</code>)</h3>
+          <p>Turn 6 generates a regression test, validates its AST (blocking network/subprocess/eval), runs it in isolation, and writes it via <code>--write-test</code> only if green.</p>
+        </article>
+        <article class="card">
+          <h3>TOML Policies &amp; OpenAI Fallback</h3>
+          <p>Enforces <code>.pingpong.toml</code> <code>min_citations</code> and <code>banned_patterns</code> via stdlib <code>tomllib</code>, and falls back cleanly on Ollama, LM Studio, or vLLM <code>--base-url</code> servers.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="start" class="section">
+      <div class="mono-label">SOLO QUICKSTART</div>
+      <h2>Five turns on your machine.</h2>
+      <div class="code-card">
+        <pre><code># Review staged Python changes in an isolated worktree + synthesize a regression test
+pingpong-gate --diff staged --path app.py --topic "Check idempotency" --isolate --gate --gen-test
+
+# Target Ollama or LM Studio instead of llama.cpp
+pingpong-gate --base-url http://127.0.0.1:11434 --model gemma3:27b --diff working --topic "Audit diff"
+
+# Revisit offline SQLite audit history
+pingpong-gate --history
+pingpong-gate --show REVIEW_ID</code></pre>
+      </div>
+      <p class="lead">
+        Part of the <a href="https://github.com/sirwonka">sirwonka</a> Python Assurance Suite alongside
+        <a href="https://sirwonka.github.io/pyanvil/">PyAnvil</a> (runtime ratchet &amp; SaaS breaker) and
+        <a href="https://sirwonka.github.io/ace-harness/">ACE Harness</a> (PQC CI gate).
+      </p>
+    </section>
+  </main>
+
+  <footer class="footer container">
+    <span>PingPong Gate v0.2.0 &bull; <a href="https://github.com/sirwonka/pingpong-gate/blob/main/PLANS.md">Solo, Pro &amp; R&amp;D Lab Plans</a></span>
+    <a href="https://github.com/sirwonka/pingpong-gate/issues">Report an issue</a>
+  </footer>
+</body>
+</html>
