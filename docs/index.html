@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PingPong Gate | Local AI design reviews for llama.cpp</title>
-<meta name="description" content="Challenge a design in five local AI turns. Review source with llama.cpp, run pytest and keep a Markdown report and JSONL trail.">
+<title>PingPong Gate | Local AI Git diff reviews with llama.cpp</title>
+<meta name="description" content="Review Git diffs locally with llama.cpp. Trace findings to changed lines, run pytest and revisit decisions in SQLite.">
 <link rel="canonical" href="https://sirwonka.github.io/pingpong-gate/">
 <meta property="og:title" content="PingPong Gate — Break the idea before the build.">
 <meta property="og:type" content="website"><meta property="og:url" content="https://sirwonka.github.io/pingpong-gate/">
-<meta property="og:description" content="Five turns. One local model. A review you can test.">
+<meta property="og:description" content="Git diffs, line citations and SQLite history. Five turns on your machine.">
 <meta property="og:image" content="https://sirwonka.github.io/pingpong-gate/preview.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Ccircle cx='5' cy='5' r='5' fill='orangered'/%3E%3C/svg%3E">
@@ -18,7 +18,7 @@ article{background:#103c32;color:#fffdf2;border-radius:24px;padding:6%;box-shado
 <body><nav><strong><i></i>PingPong Gate</strong><a href="https://github.com/sirwonka/pingpong-gate">GitHub ↗</a></nav>
 <main><header><div><small>LOCAL AI REVIEW / PYTHON + LLAMA.CPP</small>
 <h1>Break the idea<br><em>before the<br>build.</em></h1>
-<p>Give one local model five turns to challenge a design, revise it and name the test that could prove it wrong.</p>
+<p>Review your Git diff in five local AI turns. Follow each citation to a changed line and keep your review history in SQLite.</p>
 <a class="cta" href="#start">Run your first review ↓</a></div>
 <article><div class="row"><small>EXAMPLE / CHECKOUT RETRIES</small><small id="count">01 / 05</small></div>
 <svg viewBox="0 0 460 210" role="img" aria-label="A rally across a table tennis court">
@@ -29,12 +29,24 @@ article{background:#103c32;color:#fffdf2;border-radius:24px;padding:6%;box-shado
 <circle id="ball" cx="44" cy="156" r="17" fill="#ff5828" stroke="white" stroke-width="4"/></svg>
 <div aria-live="polite"><small id="role">INTERROGATOR</small><p id="line">A payment succeeds, but the response times out. What stops a retry from charging the customer twice?</p></div>
 <div class="row"><small>SIMULATED REVIEW</small><button id="next">Next turn →</button></div></article></header>
+<section id="trace"><small>EXAMPLE FINDING / CHECKOUT RETRIES</small>
+<h2>See the line behind the verdict.</h2>
+<pre><code>HOLD   checkout.py:42   ·   new line
++ charge(order.total)
+
+Risk   A timeout can trigger a second charge.
+Test   Retry the same order after provider acceptance.</code></pre>
+<p>The CLI checks citation IDs against the captured diff and supplies the original line text. You decide whether the line supports the finding.</p></section>
 <section id="start"><h2>Five turns on your machine.</h2>
 <p>Start llama-server on 127.0.0.1:8080 with a chat model. With Git and Python 3.11+ installed, run the Solo CLI for free.</p>
 <pre><code>git clone https://github.com/sirwonka/pingpong-gate.git
 cd pingpong-gate
 python pingpong_cli.py --topic "Can checkout retries double-charge?"</code></pre>
-<p>Add <code>--evidence file.py</code> for a source review. Add <code>--gate</code> in a trusted project with pytest installed to require a passing suite. Read the decision, risk and test in your local session report.</p>
+<h3>Review your staged changes</h3>
+<p>After staging a text change in the checkout, run these commands. Use <code>--diff working</code> for unstaged edits to tracked files.</p>
+<pre><code>python pingpong_cli.py --diff staged --topic "What could regress?"
+python pingpong_cli.py --history</code></pre>
+<p>Use <code>--show REVIEW_ID</code> to reopen a verdict offline. Add <code>--gate</code> to a review in a trusted project to require a passing pytest suite. Tests run on the working tree. Keep your local sessions private.</p>
 <a href="https://github.com/sirwonka/pingpong-gate#readme">Read the CLI guide ↗</a></section>
 <!--plans--></main><footer>PingPong Gate · sirwonka<a href="https://github.com/sirwonka/pingpong-gate/issues">Report an issue ↗</a></footer>
 <script>

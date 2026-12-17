@@ -28,6 +28,22 @@ uv run --with pytest python pingpong_cli.py --topic "Challenge the exit code map
 - Exit 0 means model PASS and any requested suite passed. Exit 1 means HOLD or failing tests. Exit 2 indicates incomplete review, invalid output, usage error or test infrastructure error. A model PASS can describe a hypothetical revision. Require human review and independent CI before merging.
 - Each sessions/ subdirectory contains report.md and incremental events.jsonl with inputs, source, answers and token statistics. Treat both as sensitive, untrusted text. The separate reasoning channel is discarded. Keep logs out of Git.
 
+## Review a Git diff
+
+From a repository with a staged text change, run the following commands. Adjust the script path if you are reviewing another checkout.
+
+```sh
+python pingpong_cli.py --topic "What can regress?" --diff staged --gate
+python pingpong_cli.py --history
+python pingpong_cli.py --show REVIEW_ID
+```
+
+- Staged compares the index with HEAD. Working compares tracked working files with the index. Use `--diff working` for the latter. Untracked files require staging. The diff covers the repository. Renames appear as deletion and addition. Use ordinary UTF-8 text patches up to 65,536 characters. Binary patches, unsupported quoted paths and empty reviews fail closed. Metadata-only changes have no citable lines.
+- Git and file reviews require 1–5 citation IDs. The CLI resolves each against the captured snapshot to a path, old/new side, one-based line and exact text. Deleted lines use the old file. Plain `--evidence` uses physical file lines. Inspect the citations for relevance. Validation checks provenance only. Topic-only reviews have no citation requirement.
+- The CLI rechecks the Git diff before recording a verdict. Pytest runs in the current working tree, including unstaged changes. Use a clean checkout matching the index for release checks. Model suggestions are never executed.
+- `--history` lists the latest 50 sessions. Replace REVIEW_ID with a returned id. Reuse the same `--out-dir` for offline access. SQLite stores review metadata, SHA-256, model verdict, resolved citations, test status and exit code in `reviews.sqlite3`. Started runs may remain RUNNING after interruption. Logs and snapshot.txt are separate. Protect the entire directory and keep it outside tracked paths. Model input may include secrets in your diff.
+- A PASS paired with a nonzero exit is blocked. Inspect the test status and the exit code together.
+
 ## Development
 
 ```sh
