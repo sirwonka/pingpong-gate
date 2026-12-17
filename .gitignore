@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+.*_cache/
+sessions/
+uv.lock
+.env*

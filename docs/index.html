@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PingPong Gate | Local AI design reviews for llama.cpp</title>
+<meta name="description" content="Challenge a design in five local AI turns. Review source with llama.cpp, run pytest and keep a Markdown report and JSONL trail.">
+<link rel="canonical" href="https://sirwonka.github.io/pingpong-gate/">
+<meta property="og:title" content="PingPong Gate — Break the idea before the build.">
+<meta property="og:type" content="website"><meta property="og:url" content="https://sirwonka.github.io/pingpong-gate/">
+<meta property="og:description" content="Five turns. One local model. A review you can test.">
+<meta property="og:image" content="https://sirwonka.github.io/pingpong-gate/preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Ccircle cx='5' cy='5' r='5' fill='orangered'/%3E%3C/svg%3E">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f5ed;color:#142c26;font:18px/1.5 Arial,sans-serif}main,nav,footer{width:min(1160px,90%);margin:auto}nav,footer,.row{display:flex;justify-content:space-between;align-items:center;gap:16px}nav{padding:24px 0;border-bottom:1px solid #bac5bc}a{color:inherit;font-weight:bold;text-underline-offset:5px}nav strong{letter-spacing:-1px;font-size:23px}strong i{display:inline-block;background:#fc5529;border-radius:50%;width:17px;height:17px;box-shadow:6px 0 #14382c;margin-right:12px}
+header{display:grid;grid-template-columns:1.15fr 1fr;gap:5%;align-items:center;padding:7% 0}small,button,code,label{font: bold 13px/1.5 Consolas,monospace;letter-spacing:1px}h1,h2,h3,p{margin:0}h1{font-size:clamp(48px,6.6vw,92px);line-height:.96;letter-spacing:-.075em;margin:25px 0}em{color:#c83814;font-style:normal}p{max-width:50ch;margin-bottom:24px}button,.cta{display:inline-block;border:0;background:#153a30;color:white;padding:15px 22px;border-radius:8px;cursor:pointer;text-decoration:none;font-size:16px;letter-spacing:0}button:hover,.cta:hover{background:#ad3416}
+article{background:#103c32;color:#fffdf2;border-radius:24px;padding:6%;box-shadow:0 16px 0 #dae1d6}article small{color:#cfee88}svg{width:100%;margin:22px 0}article p{min-height:84px;font-size:18px;margin:10px 0}article button{background:#d4fa81;color:#14382c;padding:10px 16px}article button:hover{background:white}h2{font-size:clamp(35px,4vw,58px);letter-spacing:-.055em;line-height:1.05;margin-bottom:22px}section,footer{border-top:1px solid #bac5bc;padding:48px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#e3e9df;padding:20px;border-radius:10px}code{letter-spacing:0;font-size:16px}section p{max-width:76ch}.plans{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}.plans div{padding:24px;border:1px solid;border-radius:18px}.plans p{margin:16px 0}
+@media(max-width:800px){header,.plans{grid-template-columns:1fr;gap:36px}header{padding:48px 0}nav strong{font-size:19px}nav a,footer{font-size:14px}h1{font-size:clamp(44px,11vw,68px)}article p{min-height:108px}}
+</style></head>
+<body><nav><strong><i></i>PingPong Gate</strong><a href="https://github.com/sirwonka/pingpong-gate">GitHub ↗</a></nav>
+<main><header><div><small>LOCAL AI REVIEW / PYTHON + LLAMA.CPP</small>
+<h1>Break the idea<br><em>before the<br>build.</em></h1>
+<p>Give one local model five turns to challenge a design, revise it and name the test that could prove it wrong.</p>
+<a class="cta" href="#start">Run your first review ↓</a></div>
+<article><div class="row"><small>EXAMPLE / CHECKOUT RETRIES</small><small id="count">01 / 05</small></div>
+<svg viewBox="0 0 460 210" role="img" aria-label="A rally across a table tennis court">
+<rect x="6" y="6" width="448" height="198" rx="8" fill="#14614f" stroke="#d5e6ce" stroke-width="3"/>
+<path d="M6 105H454M230 6V204" stroke="#d5e6ce" stroke-width="2"/><path d="M230 0V210" stroke="#fff" stroke-dasharray="4 4" stroke-width="6"/>
+<path d="M44 156L134 46 239 160 329 45 416 152" stroke="#e1ffae" stroke-width="3" stroke-dasharray="6 6" fill="none"/>
+<g fill="#dcfa96"><circle cx="44" cy="156" r="7"/><circle cx="134" cy="46" r="7"/><circle cx="239" cy="160" r="7"/><circle cx="329" cy="45" r="7"/><circle cx="416" cy="152" r="7"/></g>
+<circle id="ball" cx="44" cy="156" r="17" fill="#ff5828" stroke="white" stroke-width="4"/></svg>
+<div aria-live="polite"><small id="role">INTERROGATOR</small><p id="line">A payment succeeds, but the response times out. What stops a retry from charging the customer twice?</p></div>
+<div class="row"><small>SIMULATED REVIEW</small><button id="next">Next turn →</button></div></article></header>
+<section id="start"><h2>Five turns on your machine.</h2>
+<p>Start llama-server on 127.0.0.1:8080 with a chat model. With Git and Python 3.11+ installed, run the Solo CLI for free.</p>
+<pre><code>git clone https://github.com/sirwonka/pingpong-gate.git
+cd pingpong-gate
+python pingpong_cli.py --topic "Can checkout retries double-charge?"</code></pre>
+<p>Add <code>--evidence file.py</code> for a source review. Add <code>--gate</code> in a trusted project with pytest installed to require a passing suite. Read the decision, risk and test in your local session report.</p>
+<a href="https://github.com/sirwonka/pingpong-gate#readme">Read the CLI guide ↗</a></section>
+<!--plans--></main><footer>PingPong Gate · sirwonka<a href="https://github.com/sirwonka/pingpong-gate/issues">Report an issue ↗</a></footer>
+<script>
+const el=id=>document.getElementById(id), turns=[
+[44,156,"INTERROGATOR",el("line").textContent],
+[134,46,"ARCHITECT","Generate a unique request key and store the charge result so a retry can reuse it."],
+[239,160,"INTERROGATOR","Two workers see an empty cache at the same time. Both submit a charge before either stores a result."],
+[329,45,"ARCHITECT","Reserve the key with a unique database constraint. Send the same key to a provider that supports idempotency."],
+[416,152,"REVIEWER / HOLD","Test two concurrent retries and a crash after provider acceptance. Verify one charge and one recoverable result."]];
+let i=0;el("next").onclick=()=>{i=(i+1)%5;const [x,y,r,t]=turns[i];el("ball").setAttribute("cx",x);el("ball").setAttribute("cy",y);el("role").textContent=r;el("line").textContent=t;el("count").textContent="0"+(i+1)+" / 05";el("next").textContent=i===4?"Replay ↺":"Next turn →"}
+</script></body></html>
