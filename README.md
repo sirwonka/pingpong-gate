@@ -1,4 +1,4 @@
-[![PingPong Gate v0.2 — Break the idea before the build](docs/preview.png)](https://sirwonka.github.io/pingpong-gate/)
+[![PingPong Gate v0.3.0 — Break the idea before the build](docs/preview.png)](https://sirwonka.github.io/pingpong-gate/)
 
 <p align="center">
   <a href="https://github.com/sirwonka/pingpong-gate/actions/workflows/test.yml"><img src="https://github.com/sirwonka/pingpong-gate/actions/workflows/test.yml/badge.svg" alt="Review gates"></a>
@@ -9,51 +9,93 @@
   <a href="https://sirwonka.github.io/pingpong-gate/"><img src="https://img.shields.io/badge/docs-GitHub%20Pages-0b0f17.svg" alt="Live Docs"></a>
 </p>
 
-# PingPong Gate
+# PingPong Gate v0.3.0
 
 [Interactive example](https://sirwonka.github.io/pingpong-gate/) · [Solo, Pro and R&D Lab](PLANS.md)
 
-Five local LLM calls turn a design question or Git diff into a challenge, proposal, counterexample, revision, and validated JSON verdict—with `[E## | path:line]` source provenance, optional isolated `git worktree` `pytest` gating (`--isolate --gate`), AST-validated candidate test synthesis (`--gen-test`), and offline SQLite audit history. Zero runtime dependencies.
+Review a Git diff with a local model, trace its verdict to changed lines and run a generated test before and after the patch. Solo includes multi-seed reviews, a separate reviewer endpoint, SARIF export and an MCP server.
 
 ## Run Solo
 
-Use Python 3.11+ and a running `llama-server` on `127.0.0.1:8080` (or any OpenAI-compatible `--base-url` such as Ollama, LM Studio, or vLLM; `/apply-template` and `/tokenize` fall back automatically on HTTP 404).
+Use Python 3.11 or newer and start a chat model on a compatible server. The default is llama.cpp at `http://127.0.0.1:8080`. For Ollama or vLLM, supply the server root with `--base-url` and the served model name with `--model`. Solo uses the Python standard library. Git diff reviews also need Git. Install pytest and your project's test dependencies in the same environment to run tests.
 
 ```sh
-# Run directly via uvx without cloning
-uvx --from git+https://github.com/sirwonka/pingpong-gate pingpong-gate --diff staged --topic "Audit staged changes" --isolate --gate
-
-# Or clone and install locally
-git clone https://github.com/sirwonka/pingpong-gate.git
-cd pingpong-gate
-python pingpong_cli.py --topic "Can checkout retries double-charge?"
+python -m pip install git+https://github.com/sirwonka/pingpong-gate.git@v0.3.0
+pingpong-gate --topic "Can a timed-out checkout double-charge a customer?"
 ```
 
-## Review a Git Diff in Isolation (`v0.2.0`)
+## Verify a patch
+
+Run this from the root of a trusted repository after staging a change to `app.py`. Omit `--path app.py` to include the entire staged diff.
 
 ```sh
-# Scope diff to specific paths, run pytest in a clean detached git worktree, and synthesize a regression test
-python pingpong_cli.py \
-  --diff staged \
-  --path pingpong_cli.py \
-  --topic "What can regress?" \
-  --isolate \
-  --gate \
-  --gen-test \
-  --write-test tests/test_candidate.py
-
-# Target Ollama or LM Studio instead of llama.cpp
-python pingpong_cli.py --base-url http://127.0.0.1:11434 --model gemma3:27b --diff working --topic "Audit diff"
-
-# Revisit offline SQLite audit history
-python pingpong_cli.py --history
-python pingpong_cli.py --show REVIEW_ID
+pingpong-gate --diff staged --path app.py --topic "Can checkout retries double-charge?" \
+  --isolate --gate --gen-test --write-test tests/test_candidate.py --sarif review.sarif
 ```
 
-- **Exact Snapshots (`--isolate`):** Executes `pytest` and candidate tests in a detached `git worktree` matching `HEAD + staged diff` (or `HEAD + working diff`), so unstaged edits never mask a broken commit.
-- **AST-Validated Candidate Tests (`--gen-test`):** Turn 6 proposes a standalone `pytest` module, validates it via `ast.parse` (blocking network/socket/ctypes/eval calls), executes it in isolation, and writes to `--write-test` only if green.
-- **Zero-Dependency TOML Policies (`.pingpong.toml` or `[tool.pingpong]` in `pyproject.toml`):** Supports default flags, `min_citations` (`1..5`), and `banned_patterns` regex rules that block exit `0` when matched in added diff lines.
-- **Exit Codes:** `0` = model `PASS` + policy clean + all requested tests pass; `1` = `HOLD`, policy violation, or test failure; `2` = incomplete review, invalid JSON/citations, or infrastructure error.
+1. **Trace the decision.** The reviewer sees lines such as `[E9 | OLD/DELETED app.py:18]` and `[E10 | NEW/ADDED app.py:18]`. If a patch includes added lines, a HOLD based solely on deleted lines fails validation. Pure deletions can still cite old lines. Use `--evidence app.py` for a file review with plain `[E1 | app.py:1]` citations.
+2. **Exercise the implementation.** After the five review turns, `--gen-test` asks for a pytest candidate. When the changes include Python modules outside the test suite, the AST check requires a test function to use an import from a changed module. Check the assertion yourself to confirm it tests the intended behavior.
+3. **Compare outcomes.** With `--isolate` and a diff, the candidate runs before and after the patch in a temporary Git worktree. The optional `--gate` runs the project's suite on the patched snapshot. Use `--diff working` for unstaged changes relative to the index. A successful post-patch candidate can be copied to `--write-test`.
+
+| Candidate classification | Before pytest | After pytest |
+| --- | --- | --- |
+| `regression_proof` | Nonzero | Passed |
+| `invariant_guard` | Passed | Passed |
+| `failed` | Any | Nonzero |
+
+Inspect the baseline failure before treating it as proof. Import and collection errors can also return nonzero. A worktree separates files, and AST validation checks syntax and selected behaviors. Neither provides a security sandbox. Only execute generated code and tests in a trusted environment.
+
+## Compare reviewers and seeds
+
+```sh
+pingpong-gate --diff staged --topic "Check retries" --seeds 42 7 99 \
+  --reviewer-base-url http://127.0.0.1:8081 --reviewer-model verifier
+```
+
+Each seed runs five turns. Only turn five goes to the reviewer endpoint, which receives the review history and supplied source. Choose endpoints authorized to receive that data. The primary model handles turns one through four and the optional single candidate generation.
+
+Consensus requires **unanimous PASS**. Any HOLD blocks the review with exit 1. An invalid response or other review error aborts with exit 2. The report records `verdict_counts`, `agreement_ratio` (largest vote count divided by number of votes) and `citation_jaccard` (mean pairwise overlap of citation sets, measured as intersection over union). Two empty sets score 1. A unanimous HOLD also has an agreement ratio of 1.
+
+## Policies, reports and exit codes
+
+Set defaults in `.pingpong.toml` or under `[tool.pingpong]` in `pyproject.toml`. For example, use this standalone file with a second local reviewer.
+
+```toml
+reviewer_base_url = "http://127.0.0.1:8081"
+reviewer_model = "verifier"
+seeds = [42, 7, 99]
+min_citations = 1
+banned_patterns = ['print\(password\)']
+```
+
+Use `--no-isolate`, `--no-gate` or `--no-gen-test` to override enabled defaults. Isolation requires a diff. The `--sarif review.sarif` option exports SARIF 2.1.0 with `PPG-POLICY-001` for banned patterns and `PPG-REVIEW-HOLD` for a blocked review. Use `pingpong-gate --history` and `pingpong-gate --show REVIEW_ID` to read local SQLite records offline. Reuse the same `--out-dir` and keep the reports and snapshots private.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | PASS, clean policy and all required post-patch tests passed |
+| 1 | HOLD, policy violation or test failure |
+| 2 | Incomplete review, invalid output, configuration or infrastructure error |
+
+## Connect an MCP client
+
+Run `pingpong-gate --mcp` over stdio. For clients that use `mcpServers`, replace `/path/to/pingpong-gate` with an absolute path to your CLI checkout. Set the server's working directory to the repository under review and install pytest and test dependencies in the server's Python environment if running gates.
+
+```json
+{
+  "mcpServers": {
+    "pingpong-gate": {
+      "command": "uv",
+      "args": ["run", "--project", "/path/to/pingpong-gate", "pingpong-gate", "--mcp"]
+    }
+  }
+}
+```
+
+- `pingpong_review` takes a `topic` and optional `diff`, `evidence`, `path`, `gate`, `isolate` and `out_dir`.
+- `pingpong_history` lists recent reviews in an output directory.
+- `pingpong_show` retrieves a `review_id` from that directory.
+
+Use a trusted client. Tool calls can read local files, contact the configured model endpoints and run project tests.
 
 ## Development
 

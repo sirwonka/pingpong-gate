@@ -185,8 +185,8 @@ def test_ref_integrity():
 
 def test_annotated_line_includes_path_and_number():
     annotated, refs = cli.annotate(PATCH)
-    assert "[E1 | demo file:11] --- old" in annotated
-    assert "[E2 | demo file:11] +++ new" in annotated
+    assert "[E1 | OLD/DELETED demo file:11] --- old" in annotated
+    assert "[E2 | NEW/ADDED demo file:11] +++ new" in annotated
     assert refs["E2"]["line"] == 11
 
 

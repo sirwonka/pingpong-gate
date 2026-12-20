@@ -1,12 +1,12 @@
 # PingPong Gate support plans
 
-Solo is free (`Apache-2.0`) to run locally. Pro and R&D Lab are inquiry-based monthly support plans. Confirm scope and availability by email before purchasing. No automatic billing.
+Solo runs locally under Apache-2.0. Pro and R&D Lab are managed services available by inquiry. Confirm scope and availability by email before purchasing. There is no automatic billing.
 
 | Plan | Monthly | Scope |
 | --- | ---: | --- |
-| **Solo** (`Apache-2.0`) | `$0` | Five-turn local reviews (`llama.cpp` / Ollama / vLLM), `[E## \| file:line]` diff citations, `.pingpong.toml` policies, isolated `git worktree` `--gate`, AST-validated `--gen-test`, and SQLite history |
-| **Pro** | `$29` | Solo plus GitHub PR inline check-run annotations, custom team `.pingpong.toml` policy packs, and email support for one project workflow |
-| **R&D Lab** | `$79` | Pro plus multi-seed / cross-model disagreement scoring, historical model drift benchmarks, and a local team review dashboard |
+| **Solo** | $0 | Local CLI, stdio MCP server (`--mcp`), SARIF export (`--sarif`), multi-seed reviews, independent reviewer routing, before-and-after tests and SQLite history |
+| **Pro** | $29 | Solo plus managed GitHub pull request bots that post inline check-run annotations and policy packs for your organization |
+| **R&D Lab** | $79 | Pro plus calibration benchmarks across cloud and local models and HTML audit dashboards for teams |
 
 [Ask about Pro](mailto:sirwonka.dev@gmail.com?subject=PingPong%20Gate%20Pro%20Inquiry) · [Ask about R&D Lab](mailto:sirwonka.dev@gmail.com?subject=PingPong%20Gate%20R%26D%20Lab%20Inquiry)
 

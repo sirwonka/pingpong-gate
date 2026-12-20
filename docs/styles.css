@@ -155,8 +155,8 @@ h1 em {
   font-family: "Cascadia Code", Consolas, monospace;
   font-size: 0.82rem;
   color: #e2e8f0;
-  overflow-x: auto;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
   min-width: 0;
   flex: 1;
 }
@@ -239,6 +239,8 @@ h1 em {
 .section h2 {
   margin: 8px 0 18px;
   font-size: clamp(1.6rem, 3vw, 2.2rem);
+  line-height: 1.2;
+  text-wrap: balance;
 }
 
 .code-card {
@@ -251,6 +253,8 @@ h1 em {
 }
 
 pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   margin: 0;
   font-family: "Cascadia Code", Consolas, monospace;
   font-size: 0.88rem;

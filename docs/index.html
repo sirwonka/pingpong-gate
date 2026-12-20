@@ -4,26 +4,26 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none';" />
-  <title>PingPong Gate v0.2 — Break the Idea Before the Build | Local LLM Git Diff &amp; Pytest Gate</title>
-  <meta name="description" content="Zero-dependency local 5-turn adversarial Git diff &amp; design review gate for llama.cpp, Ollama, and vLLM with [E## | file:line] citations, isolated worktree pytest, and SQLite history." />
+  <title>PingPong Gate v0.3.0 — Break the Idea Before the Build | Local LLM Git Diff &amp; Pytest Gate</title>
+  <meta name="description" content="Review Git diffs with a local LLM. Test fixes before and after a patch, compare reviewer votes, export SARIF 2.1.0 and connect an MCP client." />
   <meta name="theme-color" content="#0b0f17" />
   <link rel="canonical" href="https://sirwonka.github.io/pingpong-gate/" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23fb923c'/%3E%3C/svg%3E" />
 
   <!-- OpenGraph -->
-  <meta property="og:title" content="PingPong Gate v0.2 — Break the Idea Before the Build" />
-  <meta property="og:description" content="Five-turn local AI Git diff review with [E## | file:line] citations, isolated worktree pytest, TOML policies, and SQLite audit history." />
+  <meta property="og:title" content="PingPong Gate v0.3.0 — Break the Idea Before the Build" />
+  <meta property="og:description" content="Trace review findings to changed lines, compare model votes and run generated tests before and after each patch." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://sirwonka.github.io/pingpong-gate/" />
   <meta property="og:image" content="https://sirwonka.github.io/pingpong-gate/preview.png" />
   <meta property="og:image:width" content="1280" />
   <meta property="og:image:height" content="640" />
-  <meta property="og:image:alt" content="PingPong Gate v0.2 — Local 5-Turn Adversarial Git Diff &amp; Design Review Gate" />
+  <meta property="og:image:alt" content="PingPong Gate v0.3.0 — Local 5-Turn Adversarial Git Diff &amp; Design Review Gate" />
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="PingPong Gate v0.2 — Local AI Git Diff &amp; Pytest Gate" />
-  <meta name="twitter:description" content="Zero-dependency 5-turn adversarial review for llama.cpp, Ollama &amp; vLLM with isolated worktree pytest verification." />
+  <meta name="twitter:title" content="PingPong Gate v0.3.0 — Local AI Git Diff &amp; Pytest Gate" />
+  <meta name="twitter:description" content="Test a Git diff before and after the change with local models, pytest, MCP and SARIF." />
   <meta name="twitter:image" content="https://sirwonka.github.io/pingpong-gate/preview.png" />
 
   <!-- Structured Data -->
@@ -32,14 +32,14 @@
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "PingPong Gate",
-    "softwareVersion": "0.2.1",
+    "softwareVersion": "0.3.0",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Linux, macOS, Windows",
     "license": "https://opensource.org/licenses/Apache-2.0",
     "url": "https://sirwonka.github.io/pingpong-gate/",
     "codeRepository": "https://github.com/sirwonka/pingpong-gate",
-    "keywords": "python, local-llm, llama-cpp, ollama, gemma, ai-code-review, git-diff, pytest, developer-tools",
-    "description": "Zero-dependency local five-turn adversarial Git diff and design review gate with validated line citations, isolated git worktree pytest execution, TOML policies, and SQLite audit history.",
+    "keywords": "python, local-llm, llama-cpp, ollama, gemma, ai-code-review, git-diff, pytest, mcp, sarif, developer-tools",
+    "description": "Review Git changes with local models, compare votes across seeds and verify a generated test before and after the patch. Includes MCP, SARIF and SQLite history.",
     "offers": {
       "@type": "Offer",
       "price": "0",
@@ -56,8 +56,8 @@
     <div class="container nav-inner">
       <a class="brand" href="https://sirwonka.github.io/pingpong-gate/"><span class="dot"></span>PingPong Gate</a>
       <div class="nav-links">
-        <a href="#trace">Line Citations</a>
-        <a href="#v020">v0.2.0 Gates</a>
+        <a href="#v030">v0.3.0</a>
+        <a href="#mcp">MCP</a>
         <a href="https://github.com/sirwonka/pingpong-gate">GitHub</a>
       </div>
     </div>
@@ -66,16 +66,16 @@
   <header class="hero">
     <div class="container hero-grid">
       <div>
-        <div class="badge">Apache-2.0 • Zero Dependencies • llama.cpp / Ollama / vLLM</div>
+        <div class="badge">v0.3.0 • Python 3.11+ • Apache-2.0</div>
         <h1>Break the idea <em>before</em> the build.</h1>
         <p class="subtitle">
-          Five local adversarial turns challenge your architecture or staged Git diff, resolve every verdict to a real changed line, and verify fixes inside an isolated <code>git worktree</code>.
+          Give a local model five turns to challenge your Git diff. Follow the finding to a changed line, then run a generated test before and after the patch.
         </p>
 
         <div class="cta-row">
           <a class="btn primary" href="https://github.com/sirwonka/pingpong-gate">View on GitHub</a>
           <div class="copy-box">
-            <code id="install-cmd">uvx --from git+https://github.com/sirwonka/pingpong-gate pingpong-gate --diff staged --topic "Audit diff" --isolate --gate</code>
+            <code id="install-cmd">python -m pip install git+https://github.com/sirwonka/pingpong-gate.git@v0.3.0</code>
             <button id="copy-btn" class="copy-btn" type="button">Copy</button>
           </div>
         </div>
@@ -117,63 +117,88 @@
 
   <main class="container">
     <section id="trace" class="section">
-      <div class="mono-label">DETERMINISTIC PROVENANCE</div>
-      <h2>See the exact line behind every verdict.</h2>
+      <div class="mono-label">EXAMPLE / CHECKOUT RETRIES</div>
+      <h2>Which line still risks a second charge?</h2>
       <div class="code-card">
-        <pre><code><span class="warn">HOLD</span>   [E42 | checkout.py:42]   &middot;   new line
-+ charge(order.total)
+        <pre><code>[E41 | OLD/DELETED checkout.py:42] - charge(order.total)
+[E42 | NEW/ADDED checkout.py:42]   + charge(order.total, key=random_id())
 
-Risk   A timeout can trigger a second charge.
-Test   Retry the same order after provider acceptance.</code></pre>
+<span class="warn">HOLD</span>   E42 generates a fresh key on each retry.
+Test   Retry after a timeout and verify only one charge.</code></pre>
       </div>
       <p class="lead">
-        Snapshot lines are tagged <code>[E## | path:line]</code> so local models never confuse citation IDs with line numbers. Unknown, duplicate, or out-of-range citations fail closed with exit code <code>2</code>.
+        When a patch adds code, a HOLD must cite at least one added line. Citing only the removed code fails validation. Pure deletions can still cite deleted lines.
       </p>
     </section>
 
-    <section id="v020" class="section">
-      <div class="mono-label">WHAT'S NEW IN v0.2.0</div>
-      <h2>Built for real Git workflows, not toy demos.</h2>
+    <section id="v030" class="section">
+      <div class="mono-label">WHAT'S NEW IN v0.3.0</div>
+      <h2>Check the test. Compare the votes.</h2>
       <div class="grid">
         <article class="card">
-          <h3>Isolated Worktree Gate (<code>--isolate</code>)</h3>
-          <p>Runs <code>pytest</code> in a detached <code>git worktree</code> matching <code>HEAD + staged diff</code> so unstaged working-tree edits never mask a broken commit.</p>
+          <h3>Before and after</h3>
+          <p>For Python changes, generated tests must import and use a changed module when one is available. Run the same test on HEAD and on the patch to see what changed.</p>
         </article>
         <article class="card">
-          <h3>Candidate Test Synthesis (<code>--gen-test</code>)</h3>
-          <p>Turn 6 generates a regression test, validates its AST (blocking network/subprocess/eval), runs it in isolation, and writes it via <code>--write-test</code> only if green.</p>
+          <h3>Unanimous reviews</h3>
+          <p>Run five turns per seed and compare verdicts and citation overlap. Every seed must pass. Route turn five to a second model for an independent review.</p>
         </article>
         <article class="card">
-          <h3>TOML Policies &amp; OpenAI Fallback</h3>
-          <p>Enforces <code>.pingpong.toml</code> <code>min_citations</code> and <code>banned_patterns</code> via stdlib <code>tomllib</code>, and falls back cleanly on Ollama, LM Studio, or vLLM <code>--base-url</code> servers.</p>
+          <h3>MCP and SARIF</h3>
+          <p>Start a review or read SQLite history from an MCP client. Export policy matches and HOLD findings to SARIF 2.1.0 with <code>--sarif</code>.</p>
         </article>
       </div>
     </section>
 
     <section id="start" class="section">
       <div class="mono-label">SOLO QUICKSTART</div>
-      <h2>Five turns on your machine.</h2>
+      <h2>Review your first diff.</h2>
+      <p class="lead">
+        Install the CLI with the command above. Start llama.cpp at <code>127.0.0.1:8080</code> or use <code>--base-url</code> and <code>--model</code> with Ollama or vLLM. Run from a trusted repository with staged changes.
+      </p>
       <div class="code-card">
-        <pre><code># Review staged Python changes in an isolated worktree + synthesize a regression test
-pingpong-gate --diff staged --path app.py --topic "Check idempotency" --isolate --gate --gen-test
+        <pre><code># Compare three reviews and export findings
+pingpong-gate --topic "Check retries" --diff staged --seeds 42 7 99 --sarif review.sarif
 
-# Target Ollama or LM Studio instead of llama.cpp
-pingpong-gate --base-url http://127.0.0.1:11434 --model gemma3:27b --diff working --topic "Audit diff"
+# Run the suite and a generated test in a detached worktree
+pingpong-gate --topic "Check retries" --diff staged --isolate --gate --gen-test
 
-# Revisit offline SQLite audit history
+# Read a saved review offline
 pingpong-gate --history
 pingpong-gate --show REVIEW_ID</code></pre>
       </div>
       <p class="lead">
-        Part of the <a href="https://github.com/sirwonka">sirwonka</a> Python Assurance Suite alongside
-        <a href="https://sirwonka.github.io/pyanvil/">PyAnvil</a> (runtime ratchet &amp; SaaS breaker) and
-        <a href="https://sirwonka.github.io/ace-harness/">ACE Harness</a> (PQC CI gate).
+        Solo uses the Python standard library. Test execution requires pytest and your project dependencies. Worktrees separate files but do not sandbox generated code. Only run tests you trust.
+      </p>
+    </section>
+
+    <section id="mcp" class="section">
+      <div class="mono-label">MCP / STDIO</div>
+      <h2>Connect your coding assistant.</h2>
+      <p class="lead">
+        Launch <code>pingpong-gate --mcp</code> in the project under review. To use a local checkout through <code>uv</code>, replace the path below with its absolute location.
+      </p>
+      <div class="code-card">
+        <pre><code>{
+  "mcpServers": {
+    "pingpong-gate": {
+      "command": "uv",
+      "args": ["run", "--project", "/path/to/pingpong-gate", "pingpong-gate", "--mcp"]
+    }
+  }
+}</code></pre>
+      </div>
+      <p class="lead">
+        Use <code>pingpong_review</code> to review a change, <code>pingpong_history</code> to list sessions and <code>pingpong_show</code> to inspect a saved verdict.
+      </p>
+      <p class="lead">
+        See the <a href="https://github.com/sirwonka/pingpong-gate#readme">CLI guide</a> for policies and reviewer routing. Explore <a href="https://sirwonka.github.io/pyanvil/">PyAnvil</a> and <a href="https://sirwonka.github.io/ace-harness/">ACE Harness</a>.
       </p>
     </section>
   </main>
 
   <footer class="footer container">
-    <span>PingPong Gate v0.2.1 &bull; <a href="https://github.com/sirwonka/pingpong-gate/blob/main/PLANS.md">Solo, Pro &amp; R&amp;D Lab Plans</a></span>
+    <span>PingPong Gate v0.3.0 &bull; <a href="https://github.com/sirwonka/pingpong-gate/blob/main/PLANS.md">Solo, Pro &amp; R&amp;D Lab Plans</a></span>
     <a href="https://github.com/sirwonka/pingpong-gate/issues">Report an issue</a>
   </footer>
 </body>
