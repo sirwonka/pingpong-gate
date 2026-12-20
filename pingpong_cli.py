@@ -604,7 +604,7 @@ def run(args, db, raw, refs, context):
                         }
                         emit(event="candidate_pytest", returncode=cand_rc, isolated=True)
                         if cand_rc:
-                            code = 1 if cand_rc == 1 else 2
+                            code = max(code, 1 if cand_rc == 1 else 2)
                         elif getattr(args, "write_test", None):
                             out_test = Path(args.write_test)
                             out_test.parent.mkdir(parents=True, exist_ok=True)
@@ -627,7 +627,7 @@ def run(args, db, raw, refs, context):
                     }
                     emit(event="candidate_pytest", returncode=cand_rc, isolated=False)
                     if cand_rc:
-                        code = 1 if cand_rc == 1 else 2
+                        code = max(code, 1 if cand_rc == 1 else 2)
                     elif getattr(args, "write_test", None):
                         out_test = Path(args.write_test)
                         out_test.parent.mkdir(parents=True, exist_ok=True)
@@ -688,15 +688,22 @@ def main(argv=None):
     p.add_argument("--ctx-limit", type=int, default=13000)
     p.add_argument("--temp", type=float, default=0.4)
     p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--gate", action="store_true", help="Run pytest in trusted working directory")
+    p.add_argument(
+        "--gate",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Run pytest in trusted working directory",
+    )
     p.add_argument(
         "--isolate",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=False,
         help="Run pytest and candidate tests in a detached git worktree matching the reviewed diff",
     )
     p.add_argument(
         "--gen-test",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=False,
         help="Synthesize an AST-validated pytest regression test in Turn 6",
     )
     p.add_argument("--write-test", metavar="PATH", help="Write passing candidate test to PATH")
@@ -744,6 +751,10 @@ def main(argv=None):
                 or not 0 < args.max_tokens < args.ctx_limit
             ):
                 p.error("check topic, temperature (0–2) and token limits")
+            if args.isolate and not args.diff:
+                raise ValueError("--isolate requires --diff staged or --diff working")
+            if args.write_test and not (args.gen_test and (args.gate or args.isolate)):
+                raise ValueError("--write-test requires --gen-test with --gate or --isolate")
             raw, context, refs = "", "", {}
             if args.diff or args.evidence:
                 if args.diff:

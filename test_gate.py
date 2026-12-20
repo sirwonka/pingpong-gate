@@ -403,3 +403,40 @@ def test_validate_candidate_test_ast_and_gen_test_flow(tmp_path, monkeypatch):
         assert rc == 0
     assert out_test.is_file()
     assert "test_mul_zero" in out_test.read_text(encoding="utf8")
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [["--isolate", "--gate"], ["--write-test", "out.py"], ["--gen-test", "--write-test", "out.py"]],
+)
+def test_require_execution_context(tmp_path, flags):
+    with patch.object(cli, "run", return_value=0) as review:
+        assert cli.main(["--topic", "audit", "--out-dir", str(tmp_path), *flags]) == 2
+        review.assert_not_called()
+
+
+def test_preserve_infrastructure_failure(tmp_path):
+    turns = [(json.dumps(GOOD), {"total_tokens": 5}, 0)] * 5 + [
+        ("def test_demo():\n    assert 1 == 1\n", {"total_tokens": 5}, 0)
+    ]
+    with (
+        patch.object(cli, "turn", side_effect=turns),
+        patch.object(cli.subprocess, "run") as suite,
+        patch.object(cli, "_run_candidate_pytest", return_value=1),
+    ):
+        suite.return_value.returncode = 5
+        assert (
+            cli.main(["--topic", "audit", "--out-dir", str(tmp_path), "--gate", "--gen-test"]) == 2
+        )
+
+
+def test_policy_isolation_can_be_disabled_for_topic(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".pingpong.toml").write_text("isolate = true\n", encoding="utf8")
+    args = ["--topic", "audit"]
+    with patch.object(cli, "turn", return_value=(json.dumps(GOOD), {"total_tokens": 5}, 0)) as turn:
+        assert cli.main(args) == 2
+        assert "--isolate requires --diff" in capsys.readouterr().err
+        turn.assert_not_called()
+        assert cli.main([*args, "--no-isolate"]) == 0
+        assert turn.call_count == 5
