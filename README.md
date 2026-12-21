@@ -1,4 +1,4 @@
-[![PingPong Gate v0.3.0 — Break the idea before the build](docs/preview.png)](https://sirwonka.github.io/pingpong-gate/)
+[![PingPong Gate v0.4.0 — Break the idea before the build](docs/preview.png)](https://sirwonka.github.io/pingpong-gate/)
 
 <p align="center">
   <a href="https://github.com/sirwonka/pingpong-gate/actions/workflows/test.yml"><img src="https://github.com/sirwonka/pingpong-gate/actions/workflows/test.yml/badge.svg" alt="Review gates"></a>
@@ -9,18 +9,18 @@
   <a href="https://sirwonka.github.io/pingpong-gate/"><img src="https://img.shields.io/badge/docs-GitHub%20Pages-0b0f17.svg" alt="Live Docs"></a>
 </p>
 
-# PingPong Gate v0.3.0
+# PingPong Gate v0.4.0
 
 [Interactive example](https://sirwonka.github.io/pingpong-gate/) · [Solo, Pro and R&D Lab](PLANS.md)
 
-Review a Git diff with a local model, trace its verdict to changed lines and run a generated test before and after the patch. Solo includes multi-seed reviews, a separate reviewer endpoint, SARIF export and an MCP server.
+Review a Git diff with a local model, trace its verdict to changed lines, run a generated test before and after the patch and audit cross-session architectural assumptions with a zero-dependency epistemic presheaf ledger. Solo includes multi-seed reviews, a separate reviewer endpoint, SARIF export, epistemic ledger solving and an MCP server.
 
 ## Run Solo
 
 Use Python 3.11 or newer and start a chat model on a compatible server. The default is llama.cpp at `http://127.0.0.1:8080`. For Ollama or vLLM, supply the server root with `--base-url` and the served model name with `--model`. Solo uses the Python standard library. Git diff reviews also need Git. Install pytest and your project's test dependencies in the same environment to run tests.
 
 ```sh
-python -m pip install git+https://github.com/sirwonka/pingpong-gate.git@v0.3.0
+python -m pip install git+https://github.com/sirwonka/pingpong-gate.git@v0.4.0
 pingpong-gate --topic "Can a timed-out checkout double-charge a customer?"
 ```
 
@@ -66,9 +66,23 @@ reviewer_model = "verifier"
 seeds = [42, 7, 99]
 min_citations = 1
 banned_patterns = ['print\(password\)']
+ledger = true
+exclusion_sets = [["single_mtu_1200b", "mldsa87_auth", "stateless_inband_keys"]]
 ```
 
-Use `--no-isolate`, `--no-gate` or `--no-gen-test` to override enabled defaults. Isolation requires a diff. The `--sarif review.sarif` option exports SARIF 2.1.0 with `PPG-POLICY-001` for banned patterns and `PPG-REVIEW-HOLD` for a blocked review. Use `pingpong-gate --history` and `pingpong-gate --show REVIEW_ID` to read local SQLite records offline. Reuse the same `--out-dir` and keep the reports and snapshots private.
+Use `--no-isolate`, `--no-gate`, `--no-gen-test` or `--no-ledger` to override enabled defaults. Isolation requires a diff. The `--sarif review.sarif` option exports SARIF 2.1.0 with `PPG-POLICY-001` for banned patterns, `PPG-REVIEW-HOLD` for a blocked review, `PPG-CANDIDATE-FAIL` when a generated pytest candidate overrules a pass, `PPG-LEDGER-RESURRECT` for an ungrounded reactivation of a refuted claim and `PPG-LEDGER-CONFLICT` when active ledger assumptions lack a global section. Use `pingpong-gate --history` and `pingpong-gate --show REVIEW_ID` to read local SQLite records offline. Reuse the same `--out-dir` and keep the reports and snapshots private.
+
+## Audit cross-session assumptions (Epistemic Ledger)
+
+Track architectural decisions and research hypotheses across iterations in `reviews.sqlite3` without external dependencies. Active claims (`established`, `conditionally_established`, `assumed`) are checked with a built-in DPLL presheaf solver and Minimal Unsatisfiable Core (MUS) extractor to catch higher-order contradictions where every pair of decisions is compatible yet no global assignment exists. Blocked claims (`refuted`, `argument_invalidated`) cannot be reactivated without new evidence (and updated assumptions/clauses for `argument_invalidated`).
+
+```sh
+pingpong-gate --ledger-record '{"claim_id":"ADR-A","status":"established","statement":"Edge framing matches replay statefulness.","clauses":[["-edge_stateful","replay_stateful"],["edge_stateful","-replay_stateful"]],"evidence":["E1"]}'
+pingpong-gate --ledger-list
+pingpong-gate --ledger-audit --sarif ledger.sarif
+```
+
+For the standalone R&D Lab quantum contextuality & presheaf LP showcase (excluded from the zero-dependency wheel), run `uv run --with numpy python examples/verify_presheaf_bound.py`.
 
 | Exit | Meaning |
 | --- | --- |
@@ -91,9 +105,10 @@ Run `pingpong-gate --mcp` over stdio. For clients that use `mcpServers`, replace
 }
 ```
 
-- `pingpong_review` takes a `topic` and optional `diff`, `evidence`, `path`, `gate`, `isolate` and `out_dir`.
+- `pingpong_review` takes a `topic` and optional `diff`, `evidence`, `path`, `gate`, `isolate`, `ledger` and `out_dir`.
 - `pingpong_history` lists recent reviews in an output directory.
 - `pingpong_show` retrieves a `review_id` from that directory.
+- `pingpong_ledger` runs `record`, `list` or `audit` against the local epistemic ledger.
 
 Use a trusted client. Tool calls can read local files, contact the configured model endpoints and run project tests.
 

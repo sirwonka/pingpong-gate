@@ -270,10 +270,12 @@ def test_mcp_stdio_roundtrip(tmp_path, monkeypatch, capsys):
             _tool("pingpong_history", out_dir=folder),
         )
     assert init["result"]["protocolVersion"] == "2024-11-05"
+    assert init["result"]["serverInfo"]["version"] == "0.4.0"
     assert {tool["name"] for tool in listing["result"]["tools"]} == {
         "pingpong_review",
         "pingpong_history",
         "pingpong_show",
+        "pingpong_ledger",
     }
     assert not review["result"]["isError"]
     data = json.loads(review["result"]["content"][0]["text"])
@@ -308,7 +310,7 @@ def test_mcp_errors_and_dispatch(tmp_path, monkeypatch):
     with patch.object(cli, "serve_mcp_stdio", return_value=0) as serve:
         assert cli.main(["--mcp"]) == 0
         serve.assert_called_once()
-        for mode in (["--history"], ["--show", "missing"]):
+        for mode in (["--history"], ["--show", "missing"], ["--ledger-list"], ["--ledger-audit"]):
             with pytest.raises(SystemExit):
                 cli.main(["--mcp", *mode])
 

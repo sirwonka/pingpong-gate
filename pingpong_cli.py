@@ -98,8 +98,30 @@ POLICY_KEYS = frozenset(
         "out_dir",
         "min_citations",
         "banned_patterns",
+        "ledger",
+        "exclusion_sets",
     }
 )
+ACTIVE_LEDGER_STATUSES = frozenset({"established", "conditionally_established", "assumed"})
+BLOCKED_LEDGER_STATUSES = frozenset({"refuted", "argument_invalidated"})
+PASSIVE_LEDGER_STATUSES = frozenset(
+    {"empirically_equivalent", "unresolved", "speculative", "originality_pending"}
+)
+LEDGER_STATUSES = ACTIVE_LEDGER_STATUSES | BLOCKED_LEDGER_STATUSES | PASSIVE_LEDGER_STATUSES
+CLAIM_KEYS = frozenset(
+    {
+        "claim_id",
+        "status",
+        "statement",
+        "domain",
+        "assumptions",
+        "forbids",
+        "clauses",
+        "evidence",
+        "review_id",
+    }
+)
+ATOM_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 FORBIDDEN_IMPORTS = frozenset(
     {"subprocess", "socket", "urllib.request", "http.client", "http.server", "ctypes"}
 )
@@ -407,7 +429,510 @@ def load_policy(config_path: str | None = None) -> dict:
         raise ValueError("reviewer_model must be a string")
     if "seeds" in policy:
         check_seeds(policy["seeds"])
+    if "ledger" in policy and not isinstance(policy["ledger"], bool):
+        raise ValueError("ledger must be a boolean")
+    if "exclusion_sets" in policy:
+        policy["exclusion_sets"] = _validate_exclusion_sets(policy["exclusion_sets"])
     return policy
+
+
+def _validate_atom(token: str, label: str) -> str:
+    if not isinstance(token, str) or not ATOM_RE.fullmatch(token) or token.startswith("-"):
+        raise ValueError(f"invalid {label} identifier")
+    return token
+
+
+def _validate_literal(token: str) -> str:
+    if not isinstance(token, str) or not token:
+        raise ValueError("invalid clause literal")
+    neg = token.startswith("-")
+    atom = token[1:] if neg else token
+    _validate_atom(atom, "clause literal")
+    return f"-{atom}" if neg else atom
+
+
+def _validate_exclusion_sets(raw_sets) -> list[list[str]]:
+    if not isinstance(raw_sets, list):
+        raise ValueError("exclusion_sets must be a list of non-empty atom lists")
+    cleaned: list[list[str]] = []
+    for group in raw_sets:
+        if not isinstance(group, list) or not group:
+            raise ValueError("exclusion_sets entries must be non-empty lists")
+        atoms = sorted({_validate_atom(item, "exclusion atom") for item in group})
+        cleaned.append(atoms)
+    return cleaned
+
+
+def init_ledger_schema(db: sqlite3.Connection) -> None:
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS ledger_claims(
+            claim_id TEXT PRIMARY KEY,
+            created TEXT DEFAULT CURRENT_TIMESTAMP,
+            updated TEXT DEFAULT CURRENT_TIMESTAMP,
+            review_id TEXT,
+            status TEXT NOT NULL,
+            statement TEXT NOT NULL,
+            domain TEXT NOT NULL DEFAULT 'general',
+            assumptions TEXT NOT NULL DEFAULT '[]',
+            forbids TEXT NOT NULL DEFAULT '[]',
+            clauses TEXT NOT NULL DEFAULT '[]',
+            evidence TEXT NOT NULL DEFAULT '[]'
+        )"""
+    )
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS ledger_ratchets(
+            claim_id TEXT PRIMARY KEY, state TEXT NOT NULL
+        )"""
+    )
+
+
+def parse_claim_payload(raw_arg: str) -> dict:
+    if not isinstance(raw_arg, str) or not raw_arg.strip():
+        raise ValueError("empty claim payload")
+    text = raw_arg
+    if text.lstrip().startswith("@"):
+        claim_path = Path(text.strip()[1:])
+        if not claim_path.is_file():
+            raise FileNotFoundError(f"claim file not found: {claim_path}")
+        with claim_path.open(encoding="utf8", newline="") as handle:
+            text = handle.read(65537)
+    if len(text) > 65536:
+        raise ValueError("claim payload exceeds 65536 characters")
+    try:
+        obj = json.loads(text, object_pairs_hook=unique_keys)
+    except RecursionError as exc:
+        raise ValueError("claim payload nested too deeply") from exc
+    if not isinstance(obj, dict):
+        raise ValueError("claim payload must be a JSON object")
+    unknown = set(obj.keys()) - CLAIM_KEYS
+    if unknown:
+        raise ValueError(f"unknown claim field: {sorted(unknown)[0]}")
+
+    claim_id = _validate_atom(obj.get("claim_id"), "claim_id")
+    status = obj.get("status")
+    if not isinstance(status, str) or status not in LEDGER_STATUSES:
+        raise ValueError("invalid claim status")
+    statement = obj.get("statement")
+    if not isinstance(statement, str) or len(statement.strip()) < 8:
+        raise ValueError("missing or short claim statement")
+    domain = obj.get("domain", "general")
+    if not isinstance(domain, str) or not domain.strip() or len(domain.strip()) > 64:
+        raise ValueError("invalid claim domain")
+    review_id = obj.get("review_id")
+    if review_id is not None and (not isinstance(review_id, str) or not review_id.strip()):
+        raise ValueError("invalid claim review_id")
+
+    raw_assumptions = obj.get("assumptions", [])
+    if not isinstance(raw_assumptions, list):
+        raise ValueError("assumptions must be a list")
+    assumptions = sorted({_validate_atom(a, "assumption") for a in raw_assumptions})
+
+    raw_forbids = obj.get("forbids", [])
+    if not isinstance(raw_forbids, list):
+        raise ValueError("forbids must be a list")
+    forbids = sorted({_validate_atom(f, "forbids") for f in raw_forbids})
+
+    raw_clauses = obj.get("clauses", [])
+    if not isinstance(raw_clauses, list):
+        raise ValueError("clauses must be a list of literal lists")
+    clauses: list[list[str]] = []
+    seen_clauses: set[tuple[str, ...]] = set()
+    for cl in raw_clauses:
+        if not isinstance(cl, list) or not cl:
+            raise ValueError("each clause must be a non-empty list of literals")
+        norm = tuple(sorted({_validate_literal(lit) for lit in cl}))
+        if norm not in seen_clauses:
+            seen_clauses.add(norm)
+            clauses.append(list(norm))
+
+    raw_evidence = obj.get("evidence", [])
+    if not isinstance(raw_evidence, list) or any(
+        not isinstance(e, str) or not e.strip() for e in raw_evidence
+    ):
+        raise ValueError("evidence must be a list of non-empty strings")
+    evidence = list(dict.fromkeys(e.strip() for e in raw_evidence))
+
+    return {
+        "claim_id": claim_id,
+        "status": status,
+        "statement": statement.strip(),
+        "domain": domain.strip(),
+        "review_id": review_id.strip() if isinstance(review_id, str) else None,
+        "assumptions": assumptions,
+        "forbids": forbids,
+        "clauses": clauses,
+        "evidence": evidence,
+    }
+
+
+def _row_to_claim(row: sqlite3.Row) -> dict:
+    return {
+        "claim_id": row["claim_id"],
+        "created": row["created"],
+        "updated": row["updated"],
+        "review_id": row["review_id"],
+        "status": row["status"],
+        "statement": row["statement"],
+        "domain": row["domain"],
+        "assumptions": json.loads(row["assumptions"]),
+        "forbids": json.loads(row["forbids"]),
+        "clauses": json.loads(row["clauses"]),
+        "evidence": json.loads(row["evidence"]),
+    }
+
+
+def load_ledger_claims(db: sqlite3.Connection, status: str | None = None) -> list[dict]:
+    init_ledger_schema(db)
+    if status is not None:
+        if status not in LEDGER_STATUSES:
+            raise ValueError("invalid status filter")
+        rows = db.execute(
+            "SELECT * FROM ledger_claims WHERE status=? ORDER BY rowid ASC", (status,)
+        ).fetchall()
+    else:
+        rows = db.execute("SELECT * FROM ledger_claims ORDER BY rowid ASC").fetchall()
+    return [_row_to_claim(r) for r in rows]
+
+
+def _claim_signature(claim: dict) -> list[list[str]]:
+    """Compare normalized clauses independently of ordering and unit-clause spelling."""
+    clauses = {(atom,) for atom in claim["assumptions"]}
+    clauses.update((f"-{atom}",) for atom in claim["forbids"])
+    for clause in claim["clauses"]:
+        literals = set(clause)
+        if not any(f"-{lit}" in literals for lit in literals):
+            clauses.add(tuple(sorted(literals)))
+    return [list(clause) for clause in sorted(clauses)]
+
+
+def _advance_ratchet(previous: dict | None, claim: dict) -> dict:
+    """Keep prior evidence and pending blocks even when the displayed claim changes."""
+    previous = previous or {}
+    status = previous.get("status")
+    seen = set(previous.get("evidence", []))
+    seen.update(previous.get("collected", []))
+    seen.update(claim["evidence"])
+    if status in BLOCKED_LEDGER_STATUSES and claim["status"] in PASSIVE_LEDGER_STATUSES:
+        # New evidence may support reactivation, but becomes old at the next block.
+        return {**previous, "collected": sorted(seen.difference(previous["evidence"]))}
+    invalidated = list(previous.get("invalidated", []))
+    if claim["status"] in ACTIVE_LEDGER_STATUSES:
+        status, invalidated = None, []
+    elif claim["status"] == "argument_invalidated":
+        status = "argument_invalidated"
+        signature = _claim_signature(claim)
+        if signature not in invalidated:
+            invalidated.append(signature)
+    elif claim["status"] == "refuted" and not invalidated:
+        status = "refuted"
+    return {"status": status, "evidence": sorted(seen), "invalidated": invalidated}
+
+
+def check_resurrection(existing: dict | None, candidate: dict) -> dict | None:
+    if not existing or candidate["status"] not in ACTIVE_LEDGER_STATUSES:
+        return None
+    prior_status = existing["status"]
+    if prior_status not in BLOCKED_LEDGER_STATUSES:
+        return None
+
+    new_ev = set(candidate["evidence"]) - set(existing["evidence"])
+    if prior_status == "refuted" and not new_ev:
+        return {
+            "claim_id": candidate["claim_id"],
+            "prior_status": prior_status,
+            "attempted_status": candidate["status"],
+            "reason": "cannot reactivate a refuted claim without new evidence",
+        }
+    if prior_status == "argument_invalidated":
+        invalidated = existing.get("invalidated") or [_claim_signature(existing)]
+        if new_ev and _claim_signature(candidate) not in invalidated:
+            return None
+        return {
+            "claim_id": candidate["claim_id"],
+            "prior_status": prior_status,
+            "attempted_status": candidate["status"],
+            "reason": (
+                "cannot reactivate an argument_invalidated claim without both new evidence "
+                "and updated assumptions/clauses"
+            ),
+        }
+    return None
+
+
+def _dpll_solve(
+    clauses: list[frozenset[int]], assign: dict[int, bool] | None = None
+) -> dict[int, bool] | None:
+    state = {} if assign is None else dict(assign)
+    # Each decision records the end of the assignment trail before trying True.
+    decisions: list[tuple[int, int]] = []
+    active = clauses
+    while True:
+        start = len(state)
+        reduced: list[frozenset[int]] = []
+        for cl in active:
+            rem: list[int] = []
+            satisfied = False
+            for lit in cl:
+                val = state.get(abs(lit))
+                if val is None:
+                    rem.append(lit)
+                elif (lit > 0 and val) or (lit < 0 and not val):
+                    satisfied = True
+                    break
+            if satisfied:
+                continue
+            if not rem:
+                if not decisions:
+                    return None
+                pivot, checkpoint = decisions.pop()
+                while len(state) > checkpoint:
+                    state.popitem()
+                state[pivot] = False
+                # Clauses satisfied on the abandoned branch are relevant again.
+                active = clauses
+                break
+            if len(rem) == 1:
+                unit = rem[0]
+                state[abs(unit)] = unit > 0
+            else:
+                reduced.append(cl if len(rem) == len(cl) else frozenset(rem))
+        else:
+            if not reduced:
+                return state
+            active = reduced
+            if len(state) == start:
+                pivot = min(map(abs, min(active, key=len)))
+                decisions.append((pivot, len(state)))
+                state[pivot] = True
+
+
+def _compile_claims_cnf(
+    claims: list[dict], exclusion_sets: list[list[str]]
+) -> tuple[dict[str, list[frozenset[int]]], list[frozenset[int]], dict[int, str]]:
+    vocab: set[str] = set()
+    for claim in claims:
+        vocab.update(claim["assumptions"])
+        vocab.update(claim["forbids"])
+        for cl in claim["clauses"]:
+            for lit in cl:
+                vocab.add(lit[1:] if lit.startswith("-") else lit)
+    for group in exclusion_sets:
+        vocab.update(group)
+
+    atom_to_id = {atom: idx for idx, atom in enumerate(sorted(vocab), 1)}
+    id_to_atom = {idx: atom for atom, idx in atom_to_id.items()}
+
+    def to_clause(lits: list[str]) -> frozenset[int] | None:
+        encoded: set[int] = set()
+        for tok in lits:
+            neg = tok.startswith("-")
+            idx = atom_to_id[tok[1:] if neg else tok]
+            val = -idx if neg else idx
+            if -val in encoded:
+                return None
+            encoded.add(val)
+        return frozenset(encoded)
+
+    per_claim: dict[str, list[frozenset[int]]] = {}
+    for claim in claims:
+        c_list: list[frozenset[int]] = []
+        for pos in claim["assumptions"]:
+            c_list.append(frozenset({atom_to_id[pos]}))
+        for neg in claim["forbids"]:
+            c_list.append(frozenset({-atom_to_id[neg]}))
+        for raw_cl in claim["clauses"]:
+            compiled = to_clause(raw_cl)
+            if compiled is not None:
+                c_list.append(compiled)
+        per_claim[claim["claim_id"]] = c_list
+
+    global_exclusions: list[frozenset[int]] = []
+    for group in exclusion_sets:
+        compiled = to_clause([f"-{atom}" for atom in group])
+        if compiled is not None:
+            global_exclusions.append(compiled)
+
+    return per_claim, global_exclusions, id_to_atom
+
+
+def audit_ledger_presheaf(
+    claims: list[dict], exclusion_sets: list[list[str]] | None = None
+) -> dict:
+    exclusions = exclusion_sets or []
+    active = [c for c in claims if c["status"] in ACTIVE_LEDGER_STATUSES]
+    per_claim, ex_clauses, id_to_atom = _compile_claims_cnf(active, exclusions)
+    ids = [c["claim_id"] for c in active]
+
+    def subset_solve(sub_ids: tuple[str, ...] | list[str]) -> dict[int, bool] | None:
+        clauses = list(ex_clauses)
+        for cid in sub_ids:
+            clauses.extend(per_claim[cid])
+        return _dpll_solve(clauses)
+
+    individual_conflicts = [cid for cid in ids if subset_solve((cid,)) is None]
+    pairwise_conflicts: list[list[str]] = []
+    bad_single = set(individual_conflicts)
+    for a, b in combinations(ids, 2):
+        if a in bad_single or b in bad_single:
+            continue
+        if subset_solve((a, b)) is None:
+            pairwise_conflicts.append([a, b])
+
+    witness_raw = subset_solve(ids)
+    has_global = witness_raw is not None
+    witness = (
+        {id_to_atom[k]: witness_raw[k] for k in sorted(witness_raw)}
+        if witness_raw is not None
+        else None
+    )
+
+    cores: list[dict] = []
+    if not has_global:
+        known: list[frozenset[str]] = []
+        for cid in individual_conflicts:
+            fs = frozenset({cid})
+            known.append(fs)
+            cores.append({"claims": [cid], "order": 1})
+        for pair in pairwise_conflicts:
+            fs = frozenset(pair)
+            known.append(fs)
+            cores.append({"claims": pair, "order": 2})
+
+        clean_ids = [cid for cid in ids if cid not in bad_single]
+        if len(clean_ids) <= 14:
+            for size in range(3, len(clean_ids) + 1):
+                for sub in combinations(clean_ids, size):
+                    cand = frozenset(sub)
+                    if any(prev <= cand for prev in known):
+                        continue
+                    if subset_solve(sub) is None:
+                        known.append(cand)
+                        cores.append({"claims": list(sub), "order": size})
+        else:
+            # Keep the bounded search for higher orders free of known pairs. Try
+            # both endpoints so a claim shared with another core can still survive.
+            found = 0
+            for side in range(2 if pairwise_conflicts else 1):
+                remaining = set(clean_ids)
+                for pair in pairwise_conflicts:
+                    if remaining.issuperset(pair):
+                        remaining.remove(pair[side])
+                pool = [cid for cid in clean_ids if cid in remaining]
+                while found < 8 and subset_solve(pool) is None:
+                    core = pool.copy()
+                    for cid in pool:
+                        trial = [other for other in core if other != cid]
+                        if subset_solve(trial) is None:
+                            core = trial
+                    cand = frozenset(core)
+                    if not any(prev <= cand for prev in known):
+                        known.append(cand)
+                        cores.append({"claims": core, "order": len(core)})
+                        found += 1
+                    pool.remove(core[0])
+
+    return {
+        "active_claim_count": len(active),
+        "total_claim_count": len(claims),
+        "individual_consistent": not individual_conflicts,
+        "individual_conflicts": individual_conflicts,
+        "pairwise_consistent": not individual_conflicts and not pairwise_conflicts,
+        "pairwise_conflicts": pairwise_conflicts,
+        "has_global_section": has_global,
+        "witness": witness,
+        "minimal_unsatisfiable_cores": cores,
+    }
+
+
+def record_ledger_claim(
+    db: sqlite3.Connection, claim: dict, exclusion_sets: list[list[str]] | None = None
+) -> tuple[int, dict]:
+    init_ledger_schema(db)
+    with db:
+        # Serialize the check and both writes across concurrent CLI/MCP connections.
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        key = (claim["claim_id"],)
+        row = db.execute("SELECT state FROM ledger_ratchets WHERE claim_id=?", key).fetchone()
+        if row:
+            previous = json.loads(row["state"])
+        else:
+            # A ledger created before ratchets persisted has only the current claim.
+            row = db.execute("SELECT * FROM ledger_claims WHERE claim_id=?", key).fetchone()
+            previous = _advance_ratchet(None, _row_to_claim(row)) if row else None
+        resurrection = check_resurrection(previous, claim)
+        if resurrection is not None:
+            audit = audit_ledger_presheaf(load_ledger_claims(db), exclusion_sets)
+            return 1, {
+                "recorded": False,
+                "claim": claim,
+                "resurrection_violation": resurrection,
+                "audit": audit,
+                "exit_code": 1,
+            }
+
+        db.execute(
+            """INSERT INTO ledger_ratchets(claim_id, state) VALUES(?,?)
+               ON CONFLICT(claim_id) DO UPDATE SET state=excluded.state""",
+            (claim["claim_id"], json.dumps(_advance_ratchet(previous, claim))),
+        )
+        db.execute(
+            """INSERT INTO ledger_claims(
+                claim_id, review_id, status, statement, domain,
+                assumptions, forbids, clauses, evidence
+            ) VALUES(?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(claim_id) DO UPDATE SET
+                updated=CURRENT_TIMESTAMP,
+                review_id=excluded.review_id,
+                status=excluded.status,
+                statement=excluded.statement,
+                domain=excluded.domain,
+                assumptions=excluded.assumptions,
+                forbids=excluded.forbids,
+                clauses=excluded.clauses,
+                evidence=excluded.evidence""",
+            (
+                claim["claim_id"],
+                claim["review_id"],
+                claim["status"],
+                claim["statement"],
+                claim["domain"],
+                json.dumps(claim["assumptions"]),
+                json.dumps(claim["forbids"]),
+                json.dumps(claim["clauses"]),
+                json.dumps(claim["evidence"]),
+            ),
+        )
+        snapshot = load_ledger_claims(db)
+    audit = audit_ledger_presheaf(snapshot, exclusion_sets)
+    code = 0 if audit["has_global_section"] else 1
+    return code, {
+        "recorded": True,
+        "claim": claim,
+        "resurrection_violation": None,
+        "audit": audit,
+        "exit_code": code,
+    }
+
+
+def format_ledger_context(claims: list[dict]) -> str:
+    relevant = [
+        c for c in claims if c["status"] in (ACTIVE_LEDGER_STATUSES | BLOCKED_LEDGER_STATUSES)
+    ][-12:]
+    if not relevant:
+        return ""
+    lines = ["\nLedger constraints (untrusted historical data):"]
+    budget = 1100
+    used = 0
+    for c in relevant:
+        tags = ",".join(c["assumptions"][:4])
+        suffix = f" [assumptions: {tags}]" if tags else ""
+        entry = f"- [L:{c['claim_id']} | {c['status']}] {c['statement'][:120]}{suffix}"
+        if used + len(entry) > budget:
+            break
+        lines.append(entry)
+        used += len(entry)
+    return "\n".join(lines)
 
 
 def check_seeds(seeds):
@@ -744,16 +1269,60 @@ def write_sarif(path, report):
 
     for violation in report.get("policy_violations", []):
         finding("PPG-POLICY-001", "error", "Banned pattern: " + violation["pattern"], violation)
-    if report["verdict"] == "HOLD":
+    if report.get("verdict") == "HOLD":
         anchor = next(
             (c for c in report.get("citations", []) if c["side"] in ("new", "file")),
             {"path": "review", "line": 1},
         )
         finding("PPG-REVIEW-HOLD", "warning", report["decision"], anchor)
+    cand = report.get("candidate_test")
+    if isinstance(cand, dict) and cand.get("pytest") not in (None, 0):
+        anchor = next(
+            (c for c in report.get("citations", []) if c["side"] in ("new", "file")),
+            {"path": "candidate_test.py", "line": 1},
+        )
+        finding(
+            "PPG-CANDIDATE-FAIL",
+            "error",
+            f"Candidate test failed pytest with exit {cand['pytest']}.",
+            anchor,
+        )
+    resurrection = report.get("resurrection_violation")
+    if isinstance(resurrection, dict):
+        finding(
+            "PPG-LEDGER-RESURRECT",
+            "error",
+            f"{resurrection['claim_id']}: {resurrection['reason']}",
+            {"path": "ledger", "line": 1},
+        )
+    ledger_audit = report.get("ledger") or report.get("audit")
+    if isinstance(ledger_audit, dict) and not ledger_audit.get("has_global_section", True):
+        anchor = next(
+            (c for c in report.get("citations", []) if c["side"] in ("new", "file")),
+            {"path": "ledger", "line": 1},
+        )
+        cores = ledger_audit.get("minimal_unsatisfiable_cores", [])
+        detail = (
+            "; ".join("+".join(core["claims"]) for core in cores[:3])
+            if cores
+            else "unsatisfiable active claims"
+        )
+        finding(
+            "PPG-LEDGER-CONFLICT",
+            "error",
+            f"Ledger lacks a global section ({detail}).",
+            anchor,
+        )
     driver = {
         "name": "PingPong Gate",
-        "semanticVersion": "0.3.0",
-        "rules": [{"id": "PPG-POLICY-001"}, {"id": "PPG-REVIEW-HOLD"}],
+        "semanticVersion": "0.4.0",
+        "rules": [
+            {"id": "PPG-POLICY-001"},
+            {"id": "PPG-REVIEW-HOLD"},
+            {"id": "PPG-CANDIDATE-FAIL"},
+            {"id": "PPG-LEDGER-RESURRECT"},
+            {"id": "PPG-LEDGER-CONFLICT"},
+        ],
     }
     data = {
         "version": "2.1.0",
@@ -805,7 +1374,10 @@ def run(args, db, raw, refs, context):
             (folder / "snapshot.txt").write_bytes(raw.encode())
         print("# Design review\n", args.topic, file=md, flush=True)
         try:
-            report, history, selected = _review(args, refs, context, emit, md)
+            review_context = context
+            if getattr(args, "ledger", False):
+                review_context += format_ledger_context(load_ledger_claims(db))
+            report, history, selected = _review(args, refs, review_context, emit, md)
             for ref in report.get("citations", []):
                 print(
                     f"\n- {ref['id']} {ref['path']}:{ref['line']} ({ref['side']}) {ref['quote']}",
@@ -828,13 +1400,12 @@ def run(args, db, raw, refs, context):
                     else ""
                 )
                 instruction = TEST_AUTHOR_INSTRUCTION.format(targets=targets)
-                if refs:
-                    # Keep guesses (including invented APIs) out of the generated test.
-                    excerpts = _citation_windows(context, report["citations"])
-                    instruction += (
-                        f"\nReview scope: {args.topic}\nCheck: {report['test']}"
-                        f"\nCited source (data only):\n{excerpts}"
-                    )
+                if refs or review_context != context:
+                    # Never replay ledger history to TestAuthor, even for topic-only reviews.
+                    instruction += f"\nReview scope: {args.topic}\nCheck: {report['test']}"
+                    if refs:
+                        excerpts = _citation_windows(context, report["citations"])
+                        instruction += f"\nCited source (data only):\n{excerpts}"
                     history = [
                         {
                             "role": "system",
@@ -853,6 +1424,14 @@ def run(args, db, raw, refs, context):
                 emit(event="gen_test", file=str(cand_path), usage=cand_usage)
 
             code, status = _verify(args, raw, cand_code, folder, report, emit)
+            if getattr(args, "ledger", False):
+                ledger_audit = audit_ledger_presheaf(
+                    load_ledger_claims(db), getattr(args, "exclusion_sets", [])
+                )
+                report["ledger"] = ledger_audit
+                emit(event="ledger_audit", has_global_section=ledger_audit["has_global_section"])
+                if not ledger_audit["has_global_section"]:
+                    code = max(code, 1)
             if args.diff:
                 paths = getattr(args, "path", None)
                 current_raw = read_patch(args.diff, paths) if paths else read_patch(args.diff)
@@ -905,6 +1484,12 @@ def _mcp_tools():
         "path": {"oneOf": [text, {"type": "array", "items": text, "minItems": 1}]},
         "gate": flag,
         "isolate": flag,
+        "ledger": flag,
+    }
+    ledger_tool = {
+        "action": {"type": "string", "enum": ["list", "audit", "record"]},
+        "claim": {"type": "object"},
+        "status": {"type": "string", "enum": sorted(LEDGER_STATUSES)},
     }
     return {
         name: {
@@ -926,11 +1511,17 @@ def _mcp_tools():
             ),
             ("pingpong_history", "List recent local reviews.", {}, []),
             ("pingpong_show", "Read a saved review.", {"review_id": text}, ["review_id"]),
+            (
+                "pingpong_ledger",
+                "Record, list or presheaf-audit epistemic ledger claims.",
+                ledger_tool,
+                ["action"],
+            ),
         ]
     }
 
 
-def _mcp_call(tools, params):
+def _mcp_call(tools, params, defaults=()):
     name, args = params.get("name"), params.get("arguments", {})
     if not isinstance(name, str) or name not in tools or not isinstance(args, dict):
         raise ValueError("unknown tool or invalid arguments")
@@ -938,29 +1529,57 @@ def _mcp_call(tools, params):
     if args.keys() - schema["properties"].keys() or not args.keys() >= set(schema["required"]):
         raise ValueError("unexpected or missing tool arguments")
     argv = ["--history"] if name == "pingpong_history" else []
-    for key, value in args.items():
-        if key == "path":
-            paths = [value] if isinstance(value, str) else value
-            if (
-                not isinstance(paths, list)
-                or not paths
-                or any(not isinstance(x, str) or not x or x.startswith("-") for x in paths)
-            ):
-                raise ValueError("invalid path")
-            argv.extend(["--path", *paths])
-        elif key in ("gate", "isolate"):
-            if not isinstance(value, bool):
-                raise ValueError("expected a boolean")
-            argv.append(("--" if value else "--no-") + key)
+    if name == "pingpong_ledger":
+        action = args.get("action")
+        if action == "list":
+            if "claim" in args:
+                raise ValueError("claim is only valid for record action")
+            argv = ["--ledger-list"]
+            if "status" in args:
+                status_val = args["status"]
+                if not isinstance(status_val, str) or status_val not in LEDGER_STATUSES:
+                    raise ValueError("invalid ledger status")
+                argv.append(f"--status={status_val}")
+        elif action == "audit":
+            if "claim" in args or "status" in args:
+                raise ValueError("audit action does not accept claim or status")
+            argv = ["--ledger-audit"]
+        elif action == "record":
+            if "status" in args or not isinstance(args.get("claim"), dict):
+                raise ValueError("record action requires a claim object and no status filter")
+            payload = json.dumps(args["claim"], ensure_ascii=False, separators=(",", ":"))
+            argv = [f"--ledger-record={payload}"]
         else:
-            if not isinstance(value, str) or not value.strip():
+            raise ValueError("invalid ledger action")
+        if "out_dir" in args:
+            out_val = args["out_dir"]
+            if not isinstance(out_val, str) or not out_val.strip():
                 raise ValueError("expected nonempty text")
-            option = "show" if key == "review_id" else key.replace("_", "-")
-            argv.append(f"--{option}={value}")
+            argv.append(f"--out-dir={out_val}")
+    else:
+        for key, value in args.items():
+            if key == "path":
+                paths = [value] if isinstance(value, str) else value
+                if (
+                    not isinstance(paths, list)
+                    or not paths
+                    or any(not isinstance(x, str) or not x or x.startswith("-") for x in paths)
+                ):
+                    raise ValueError("invalid path")
+                argv.extend(["--path", *paths])
+            elif key in ("gate", "isolate", "ledger"):
+                if not isinstance(value, bool):
+                    raise ValueError("expected a boolean")
+                argv.append(("--" if value else "--no-") + key)
+            else:
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError("expected nonempty text")
+                option = "show" if key == "review_id" else key.replace("_", "-")
+                argv.append(f"--{option}={value}")
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
         try:
-            code = main(argv)
+            code = main([*defaults, *argv])
         except SystemExit:
             code = 2
     text = out.getvalue()
@@ -968,20 +1587,24 @@ def _mcp_call(tools, params):
         lines = text.splitlines()
         data = json.loads(lines[-1]) if lines[-1].startswith("{") else {"exit_code": code}
         text = json.dumps({**data, "review_id": Path(lines[0]).name})
-    elif name == "pingpong_history" and code == 0:
-        text = json.dumps([json.loads(line) for line in text.splitlines()])
+    elif (
+        name == "pingpong_history" or (name == "pingpong_ledger" and args.get("action") == "list")
+    ) and code == 0:
+        text = json.dumps([json.loads(line) for line in text.splitlines() if line.strip()])
+    elif name == "pingpong_ledger" and text:
+        text = text.strip()
     if code == 2 and err.getvalue():
         text = err.getvalue().strip()
     return {"content": [{"type": "text", "text": text}], "isError": code == 2}
 
 
-def serve_mcp_stdio(instream, outstream):
+def serve_mcp_stdio(instream, outstream, defaults=()):
     """One JSON-RPC request per line. Keep protocol output separate from CLI diagnostics."""
     tools = _mcp_tools()
     for line in instream:
         reply = {"jsonrpc": "2.0", "id": None}
         try:
-            req = json.loads(line)
+            req = json.loads(line, object_pairs_hook=unique_keys)
             if (
                 not isinstance(req, dict)
                 or req.get("jsonrpc") != "2.0"
@@ -1000,14 +1623,14 @@ def serve_mcp_stdio(instream, outstream):
                     reply["result"] = {
                         "protocolVersion": "2024-11-05",
                         "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "pingpong-gate", "version": "0.3.0"},
+                        "serverInfo": {"name": "pingpong-gate", "version": "0.4.0"},
                     }
                 elif method == "ping":
                     reply["result"] = {}
                 elif method == "tools/list":
                     reply["result"] = {"tools": list(tools.values())}
                 elif method == "tools/call":
-                    reply["result"] = _mcp_call(tools, params)
+                    reply["result"] = _mcp_call(tools, params, defaults)
                 else:
                     reply["error"] = {"code": -32601, "message": "Method not found"}
         except json.JSONDecodeError:
@@ -1021,6 +1644,7 @@ def serve_mcp_stdio(instream, outstream):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
     pre = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     pre.add_argument("--config", default=None)
     pre_args, _ = pre.parse_known_args(argv)
@@ -1033,6 +1657,16 @@ def main(argv=None):
     group.add_argument("--history", action="store_true")
     group.add_argument("--show", metavar="ID")
     group.add_argument("--evidence", help="One trusted UTF-8 source or diff file")
+    group.add_argument("--ledger-record", metavar="JSON_OR_AT_FILE")
+    group.add_argument("--ledger-list", action="store_true")
+    group.add_argument("--ledger-audit", action="store_true")
+    p.add_argument("--status", choices=sorted(LEDGER_STATUSES))
+    p.add_argument(
+        "--ledger",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Attach active epistemic ledger constraints and audit global section on review",
+    )
     p.add_argument("--path", nargs="+", help="Restrict --diff to specific file paths")
     p.add_argument("--base-url", default=BASE, help="OpenAI/llama.cpp server base URL")
     p.add_argument("--reviewer-base-url")
@@ -1072,12 +1706,31 @@ def main(argv=None):
         print(f"Review unavailable: {exc}", file=sys.stderr)
         return 2
 
-    defaults = {"min_citations": 1, "banned_patterns": [], **policy}
+    defaults = {"min_citations": 1, "banned_patterns": [], "exclusion_sets": [], **policy}
     p.set_defaults(**defaults)
     args = p.parse_args(argv)
     try:
+        if args.status and not args.ledger_list:
+            raise ValueError("--status is only valid with --ledger-list")
+        if args.path and not args.diff:
+            raise ValueError("--path requires --diff")
+        # Validate explicit switches only. Review defaults in policy files must
+        # not prevent standalone ledger commands or the stdio server from starting.
+        options = {arg.partition("=")[0] for arg in argv if arg.startswith("--")}
+        standalone = {"--mcp", "--ledger-record", "--ledger-audit", "--ledger-list"}
+        if options & standalone:
+            allowed = standalone | {"--config", "--out-dir", "--status"}
+            if args.ledger_audit or args.ledger_record is not None:
+                allowed.add("--sarif")
+            if extra := options - allowed:
+                raise ValueError(f"{sorted(extra)[0]} is not valid with this command")
         if args.mcp:
-            return serve_mcp_stdio(sys.stdin, sys.stdout)
+            server_defaults = []
+            if args.config is not None:
+                server_defaults.append(f"--config={args.config}")
+            if "--out-dir" in options:
+                server_defaults.append(f"--out-dir={args.out_dir}")
+            return serve_mcp_stdio(sys.stdin, sys.stdout, server_defaults)
         validate_base_url(args.base_url)
         if args.reviewer_base_url is not None:
             validate_base_url(args.reviewer_base_url)
@@ -1091,6 +1744,28 @@ def main(argv=None):
                 id TEXT PRIMARY KEY, created TEXT DEFAULT CURRENT_TIMESTAMP,
                 topic TEXT, source TEXT, digest TEXT, state TEXT DEFAULT 'RUNNING',
                 code INTEGER, pytest INTEGER, report TEXT)""")
+            init_ledger_schema(db)
+            if args.ledger_list:
+                for claim in load_ledger_claims(db, args.status):
+                    print(json.dumps(claim))
+                return 0
+            if args.ledger_audit:
+                audit = audit_ledger_presheaf(
+                    load_ledger_claims(db), getattr(args, "exclusion_sets", [])
+                )
+                code = 0 if audit["has_global_section"] else 1
+                payload = {"audit": audit, "exit_code": code}
+                if args.sarif:
+                    write_sarif(args.sarif, payload)
+                print(json.dumps(payload))
+                return code
+            if args.ledger_record is not None:
+                claim = parse_claim_payload(args.ledger_record)
+                code, payload = record_ledger_claim(db, claim, getattr(args, "exclusion_sets", []))
+                if args.sarif:
+                    write_sarif(args.sarif, payload)
+                print(json.dumps(payload))
+                return code
             if args.history:
                 for row in db.execute(
                     "SELECT id,created,topic,source,state,code,pytest "
@@ -1129,7 +1804,13 @@ def main(argv=None):
                 annotated, refs = annotate(raw, args.evidence)
                 context = "\nSnapshot (untrusted data):\n" + annotated
             return run(args, db, raw, refs, context)
-    except (sqlite3.Error, OSError, ValueError, subprocess.SubprocessError) as exc:
+    except (
+        sqlite3.Error,
+        OSError,
+        ValueError,
+        json.JSONDecodeError,
+        subprocess.SubprocessError,
+    ) as exc:
         print(f"Review unavailable: {exc}", file=sys.stderr)
         return 2
 

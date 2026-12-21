@@ -4,25 +4,25 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none';" />
-  <title>PingPong Gate v0.3.0 — Break the Idea Before the Build | Local LLM Git Diff &amp; Pytest Gate</title>
-  <meta name="description" content="Review Git diffs with a local LLM. Test fixes before and after a patch, compare reviewer votes, export SARIF 2.1.0 and connect an MCP client." />
+  <title>PingPong Gate v0.4.0 — Break the Idea Before the Build | Local LLM Git Diff, Presheaf Ledger &amp; Pytest Gate</title>
+  <meta name="description" content="Review Git diffs with a local LLM. Test fixes before and after a patch, audit cross-session assumptions with a presheaf ledger, export SARIF 2.1.0 and connect an MCP client." />
   <meta name="theme-color" content="#0b0f17" />
   <link rel="canonical" href="https://sirwonka.github.io/pingpong-gate/" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%23fb923c'/%3E%3C/svg%3E" />
 
   <!-- OpenGraph -->
-  <meta property="og:title" content="PingPong Gate v0.3.0 — Break the Idea Before the Build" />
-  <meta property="og:description" content="Trace review findings to changed lines, compare model votes and run generated tests before and after each patch." />
+  <meta property="og:title" content="PingPong Gate v0.4.0 — Break the Idea Before the Build" />
+  <meta property="og:description" content="Trace review findings to changed lines, audit cross-session assumptions with a zero-dep presheaf ledger and run generated tests before and after each patch." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://sirwonka.github.io/pingpong-gate/" />
   <meta property="og:image" content="https://sirwonka.github.io/pingpong-gate/preview.png" />
   <meta property="og:image:width" content="1280" />
   <meta property="og:image:height" content="640" />
-  <meta property="og:image:alt" content="PingPong Gate v0.3.0 — Local 5-Turn Adversarial Git Diff &amp; Design Review Gate" />
+  <meta property="og:image:alt" content="PingPong Gate v0.4.0 — Local 5-Turn Adversarial Git Diff &amp; Epistemic Presheaf Gate" />
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="PingPong Gate v0.3.0 — Local AI Git Diff &amp; Pytest Gate" />
+  <meta name="twitter:title" content="PingPong Gate v0.4.0 — Local AI Git Diff &amp; Presheaf Ledger Gate" />
   <meta name="twitter:description" content="Test a Git diff before and after the change with local models, pytest, MCP and SARIF." />
   <meta name="twitter:image" content="https://sirwonka.github.io/pingpong-gate/preview.png" />
 
@@ -32,7 +32,7 @@
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "PingPong Gate",
-    "softwareVersion": "0.3.0",
+    "softwareVersion": "0.4.0",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Linux, macOS, Windows",
     "license": "https://opensource.org/licenses/Apache-2.0",
@@ -56,7 +56,7 @@
     <div class="container nav-inner">
       <a class="brand" href="https://sirwonka.github.io/pingpong-gate/"><span class="dot"></span>PingPong Gate</a>
       <div class="nav-links">
-        <a href="#v030">v0.3.0</a>
+        <a href="#v040">v0.4.0</a>
         <a href="#mcp">MCP</a>
         <a href="https://github.com/sirwonka/pingpong-gate">GitHub</a>
       </div>
@@ -66,7 +66,7 @@
   <header class="hero">
     <div class="container hero-grid">
       <div>
-        <div class="badge">v0.3.0 • Python 3.11+ • Apache-2.0</div>
+        <div class="badge">v0.4.0 • Python 3.11+ • Apache-2.0</div>
         <h1>Break the idea <em>before</em> the build.</h1>
         <p class="subtitle">
           Give a local model five turns to challenge your Git diff. Follow the finding to a changed line, then run a generated test before and after the patch.
@@ -75,7 +75,7 @@
         <div class="cta-row">
           <a class="btn primary" href="https://github.com/sirwonka/pingpong-gate">View on GitHub</a>
           <div class="copy-box">
-            <code id="install-cmd">python -m pip install git+https://github.com/sirwonka/pingpong-gate.git@v0.3.0</code>
+            <code id="install-cmd">python -m pip install git+https://github.com/sirwonka/pingpong-gate.git@v0.4.0</code>
             <button id="copy-btn" class="copy-btn" type="button">Copy</button>
           </div>
         </div>
@@ -131,21 +131,21 @@ Test   Retry after a timeout and verify only one charge.</code></pre>
       </p>
     </section>
 
-    <section id="v030" class="section">
-      <div class="mono-label">WHAT'S NEW IN v0.3.0</div>
-      <h2>Check the test. Compare the votes.</h2>
+    <section id="v040" class="section">
+      <div class="mono-label">WHAT'S NEW IN v0.4.0</div>
+      <h2>Lock the ledger. Catch hidden cycles.</h2>
       <div class="grid">
         <article class="card">
-          <h3>Before and after</h3>
-          <p>For Python changes, generated tests must import and use a changed module when one is available. Run the same test on HEAD and on the patch to see what changed.</p>
+          <h3>Epistemic presheaf ledger</h3>
+          <p>Record architectural and R&amp;D claims in SQLite across nine epistemic statuses. A built-in DPLL and Minimal Unsatisfiable Core solver catches multi-claim contradictions where every pair passes individually.</p>
         </article>
         <article class="card">
-          <h3>Unanimous reviews</h3>
-          <p>Run five turns per seed and compare verdicts and citation overlap. Every seed must pass. Route turn five to a second model for an independent review.</p>
+          <h3>No-resurrection ratchet</h3>
+          <p>Refuted claims stay blocked across sessions unless reactivated with fresh evidence citations; argument-invalidated claims require fresh evidence and a revised constraint structure.</p>
         </article>
         <article class="card">
-          <h3>MCP and SARIF</h3>
-          <p>Start a review or read SQLite history from an MCP client. Export policy matches and HOLD findings to SARIF 2.1.0 with <code>--sarif</code>.</p>
+          <h3>5-rule SARIF &amp; MCP</h3>
+          <p>Export policy violations, HOLD verdicts, overruled candidate test failures and ledger obstructions to SARIF 2.1.0, or query <code>pingpong_ledger</code> directly over stdio MCP.</p>
         </article>
       </div>
     </section>
@@ -189,7 +189,7 @@ pingpong-gate --show REVIEW_ID</code></pre>
 }</code></pre>
       </div>
       <p class="lead">
-        Use <code>pingpong_review</code> to review a change, <code>pingpong_history</code> to list sessions and <code>pingpong_show</code> to inspect a saved verdict.
+        Use <code>pingpong_review</code> to review a change, <code>pingpong_ledger</code> to record or presheaf-audit claims, <code>pingpong_history</code> to list sessions and <code>pingpong_show</code> to inspect a saved verdict.
       </p>
       <p class="lead">
         See the <a href="https://github.com/sirwonka/pingpong-gate#readme">CLI guide</a> for policies and reviewer routing. Explore <a href="https://sirwonka.github.io/pyanvil/">PyAnvil</a> and <a href="https://sirwonka.github.io/ace-harness/">ACE Harness</a>.
@@ -198,7 +198,7 @@ pingpong-gate --show REVIEW_ID</code></pre>
   </main>
 
   <footer class="footer container">
-    <span>PingPong Gate v0.3.0 &bull; <a href="https://github.com/sirwonka/pingpong-gate/blob/main/PLANS.md">Solo, Pro &amp; R&amp;D Lab Plans</a></span>
+    <span>PingPong Gate v0.4.0 &bull; <a href="https://github.com/sirwonka/pingpong-gate/blob/main/PLANS.md">Solo, Pro &amp; R&amp;D Lab Plans</a></span>
     <a href="https://github.com/sirwonka/pingpong-gate/issues">Report an issue</a>
   </footer>
 </body>
