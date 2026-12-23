@@ -1,4 +1,4 @@
-[![PingPong Gate v0.4.0 — Break the idea before the build](docs/preview.png)](https://sirwonka.github.io/pingpong-gate/)
+[![PingPong Gate v0.4.1 — Break the idea before the build](docs/preview.png)](https://sirwonka.github.io/pingpong-gate/)
 
 <p align="center">
   <a href="https://github.com/sirwonka/pingpong-gate/actions/workflows/test.yml"><img src="https://github.com/sirwonka/pingpong-gate/actions/workflows/test.yml/badge.svg" alt="Review gates"></a>
@@ -9,7 +9,7 @@
   <a href="https://sirwonka.github.io/pingpong-gate/"><img src="https://img.shields.io/badge/docs-GitHub%20Pages-0b0f17.svg" alt="Live Docs"></a>
 </p>
 
-# PingPong Gate v0.4.0
+# PingPong Gate v0.4.1
 
 [Interactive example](https://sirwonka.github.io/pingpong-gate/) · [Solo, Pro and R&D Lab](PLANS.md)
 
@@ -20,7 +20,7 @@ Review a Git diff with a local model, trace its verdict to changed lines, run a 
 Use Python 3.11 or newer and start a chat model on a compatible server. The default is llama.cpp at `http://127.0.0.1:8080`. For Ollama or vLLM, supply the server root with `--base-url` and the served model name with `--model`. Solo uses the Python standard library. Git diff reviews also need Git. Install pytest and your project's test dependencies in the same environment to run tests.
 
 ```sh
-python -m pip install git+https://github.com/sirwonka/pingpong-gate.git@v0.4.0
+python -m pip install git+https://github.com/sirwonka/pingpong-gate.git@v0.4.1
 pingpong-gate --topic "Can a timed-out checkout double-charge a customer?"
 ```
 
@@ -105,12 +105,12 @@ Run `pingpong-gate --mcp` over stdio. For clients that use `mcpServers`, replace
 }
 ```
 
-- `pingpong_review` takes a `topic` and optional `diff`, `evidence`, `path`, `gate`, `isolate`, `ledger` and `out_dir`.
-- `pingpong_history` lists recent reviews in an output directory.
-- `pingpong_show` retrieves a `review_id` from that directory.
-- `pingpong_ledger` runs `record`, `list` or `audit` against the local epistemic ledger.
+- `pingpong_review` (`readOnlyHint: false`, `openWorldHint: true`) takes a `topic` and optional `diff`, `evidence`, `path`, `gate`, `isolate`, `ledger` and `out_dir`.
+- `pingpong_history` and `pingpong_show` (`readOnlyHint: true`) list and retrieve saved reviews offline.
+- `pingpong_ledger_list` and `pingpong_ledger_audit` (`readOnlyHint: true`) list claims and run DPLL presheaf global-section audits without mutating state.
+- `pingpong_ledger_record` (and multi-action `pingpong_ledger`, `readOnlyHint: false`) records or updates claims under the No-Resurrection Ratchet.
 
-Use a trusted client. Tool calls can read local files, contact the configured model endpoints and run project tests.
+Start the server at the Git root for diff reviews. Keep evidence and output paths under the working directory. A configured output directory restricts where clients can write. Use an explicit, trusted `--config` for endpoint overrides. The server reads policy at startup. Use `--allow-test-execution` only in a disposable environment if MCP clients need to run pytest or generated tests. Review the [security policy](SECURITY.md) before sharing a snapshot.
 
 ## Development
 
@@ -119,3 +119,5 @@ uv run --with pytest python -m pytest -q
 uvx ruff check .
 uvx ruff format --check .
 ```
+
+<!-- mcp-name: io.github.sirwonka/pingpong-gate -->

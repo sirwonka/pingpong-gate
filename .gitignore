@@ -7,3 +7,5 @@ uv.lock
 dist/
 build/
 *.egg-info/
+*_artifacts/
+*.db*

@@ -243,7 +243,7 @@ def test_overruled_pass_emits_ppg_candidate_fail_sarif(tmp_path, monkeypatch):
 
     assert code == 1
     sarif = json.loads(sarif_path.read_text(encoding="utf8"))
-    assert sarif["runs"][0]["tool"]["driver"]["semanticVersion"] == "0.4.0"
+    assert sarif["runs"][0]["tool"]["driver"]["semanticVersion"] == "0.4.1"
     results = sarif["runs"][0]["results"]
     assert [r["ruleId"] for r in results] == ["PPG-CANDIDATE-FAIL"]
     assert results[0]["level"] == "error"
@@ -491,7 +491,8 @@ def test_large_ledger_linear_deletion_mus_and_fail_closed_validation(tmp_path):
         assert cli.main([f"--ledger-record={bad}", "--out-dir", str(tmp_path)]) == 2
 
 
-def test_mcp_ledger_roundtrip_and_isolation(tmp_path, capsys):
+def test_mcp_ledger_roundtrip_and_isolation(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     folder = str(tmp_path / "mcp_ledger")
     c1 = {
         "claim_id": "M1",
@@ -523,7 +524,7 @@ def test_mcp_ledger_roundtrip_and_isolation(tmp_path, capsys):
     audit_data = json.loads(audited["result"]["content"][0]["text"])
     assert audit_data["exit_code"] == 1
     assert audit_data["audit"]["pairwise_conflicts"] == [["M1", "M2"]]
-    assert bad["error"]["code"] == -32602
+    assert bad["result"]["isError"] is True
     assert not capsys.readouterr().out
 
 
@@ -560,11 +561,13 @@ def test_mcp_ledger_rejects_bad_input_without_polluting_stdio(tmp_path, monkeypa
         {"id": 1, "method": "ping"},
     )
     assert len(replies) == len(invalid) + 8
-    assert all(r["error"]["code"] == -32602 for r in replies[: len(invalid) + 1])
-    assert all(r["result"]["isError"] for r in replies[-7:-4])
+    assert all(r["result"]["isError"] for r in replies[: len(invalid)])
+    assert replies[-8]["error"]["code"] == -32600  # Duplicate field
+    assert all(r["result"]["isError"] for r in replies[-7:-5])
+    assert replies[-5]["error"]["code"] == -32600  # Oversized frame
     assert json.loads(replies[-4]["result"]["content"][0]["text"]) == []
     for reply, expected in zip(replies[-3:-1], (0, 1), strict=True):
-        assert reply["result"]["isError"] is False
+        assert reply["result"]["isError"] is (expected == 1)
         assert json.loads(reply["result"]["content"][0]["text"])["exit_code"] == expected
     assert replies[-1]["result"] == {}
     assert capsys.readouterr() == ("", "")
@@ -671,3 +674,46 @@ def test_testauthor_never_replays_ledger_context(tmp_path, monkeypatch, source):
     results = json.loads((tmp_path / "out.sarif").read_text(encoding="utf8"))["runs"][0]["results"]
     expected = ["PPG-REVIEW-HOLD", "PPG-CANDIDATE-FAIL", "PPG-LEDGER-CONFLICT"]
     assert [r["ruleId"] for r in results] == (["PPG-POLICY-001"] if source else []) + expected
+
+
+def test_mcp_split_read_only_and_write_ledger_tools(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    folder = str(tmp_path / "split_mcp")
+    c1 = _claim("SPLIT-1", status="established", assumptions=["a1"])
+    c2 = _claim("SPLIT-2", status="assumed", forbids=["a1"])
+
+    rec1, rec2, listed, audited, bad_extra = _rpc(
+        _tool("pingpong_ledger_record", claim=c1, out_dir=folder),
+        _tool("pingpong_ledger_record", claim=c2, out_dir=folder),
+        _tool("pingpong_ledger_list", status="established", out_dir=folder),
+        _tool("pingpong_ledger_audit", out_dir=folder),
+        _tool("pingpong_ledger_audit", status="established", out_dir=folder),
+    )
+    assert rec1["result"]["isError"] is False
+    assert json.loads(rec1["result"]["content"][0]["text"])["exit_code"] == 0
+    assert rec2["result"]["isError"] is False
+    assert json.loads(rec2["result"]["content"][0]["text"])["exit_code"] == 1
+    rows = json.loads(listed["result"]["content"][0]["text"])
+    assert [r["claim_id"] for r in rows] == ["SPLIT-1"]
+    audit_payload = json.loads(audited["result"]["content"][0]["text"])
+    assert audit_payload["exit_code"] == 1
+    assert audit_payload["audit"]["has_global_section"] is False
+    assert bad_extra["result"]["isError"] is True
+
+
+def test_mcp_nested_claim_schema_rejection_precedes_storage(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    invalid = (
+        {"unknown": "value"},
+        {"domain": " " + "x" * 64},
+        {"forbids": [1]},
+        {"assumptions": False},
+        {"review_id": {}},
+        {"clauses": [["-"]]},
+    )
+    replies = _rpc(
+        *(_tool("pingpong_ledger_record", claim={**_claim(), **fields}) for fields in invalid)
+    )
+    assert len(replies) == len(invalid)
+    assert all(r["result"]["isError"] for r in replies)
+    assert not (tmp_path / "sessions").exists()

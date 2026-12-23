@@ -6,9 +6,12 @@ import ast
 import hashlib
 import io
 import json
+import math
+import os
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
@@ -17,6 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from contextlib import closing, contextmanager, nullcontext, redirect_stderr, redirect_stdout
+from contextvars import ContextVar
 from copy import copy
 from itertools import combinations
 from pathlib import Path
@@ -516,7 +520,7 @@ def parse_claim_payload(raw_arg: str) -> dict:
     if not isinstance(statement, str) or len(statement.strip()) < 8:
         raise ValueError("missing or short claim statement")
     domain = obj.get("domain", "general")
-    if not isinstance(domain, str) or not domain.strip() or len(domain.strip()) > 64:
+    if not isinstance(domain, str) or not domain.strip() or len(domain) > 64:
         raise ValueError("invalid claim domain")
     review_id = obj.get("review_id")
     if review_id is not None and (not isinstance(review_id, str) or not review_id.strip()):
@@ -582,7 +586,11 @@ def _row_to_claim(row: sqlite3.Row) -> dict:
 
 
 def load_ledger_claims(db: sqlite3.Connection, status: str | None = None) -> list[dict]:
-    init_ledger_schema(db)
+    # Listing pre-ledger databases must not migrate them.
+    if not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ledger_claims'"
+    ).fetchone():
+        return []
     if status is not None:
         if status not in LEDGER_STATUSES:
             raise ValueError("invalid status filter")
@@ -960,6 +968,22 @@ def check_banned_patterns(refs: dict, patterns: list[str]) -> list[dict]:
     return violations
 
 
+# A single MCP request may re-enter the CLI several layers above Git and pytest.
+# Keep its child-process restrictions scoped to this request, including cleanup.
+_MCP_REQUEST = ContextVar("mcp_request", default=False)
+STRICT_ENV_ALLOWLIST = ("PATH", "SYSTEMROOT", "PATHEXT", "COMSPEC", "TEMP", "TMP", "LANG", "LC_ALL")
+
+
+def _run_process(command, **options):
+    if _MCP_REQUEST.get():
+        env = {key: os.environ[key] for key in STRICT_ENV_ALLOWLIST if key in os.environ}
+        env.update(PYTHONUTF8="1", PYTHONNOUSERSITE="1", GIT_TERMINAL_PROMPT="0")
+        options.update(env=env, capture_output=True)
+        if "input" not in options:
+            options["stdin"] = subprocess.DEVNULL
+    return subprocess.run(command, **options)
+
+
 def read_patch(mode, paths=None):
     command = [
         "git",
@@ -980,8 +1004,15 @@ def read_patch(mode, paths=None):
     ]
     if mode == "staged":
         command.append("--cached")
+    if _MCP_REQUEST.get():
+        root = _run_process(
+            ["git", "rev-parse", "--show-toplevel"], text=True, timeout=15, check=True
+        ).stdout.strip()
+        if Path(root).resolve() != Path.cwd().resolve():
+            raise ValueError("MCP diff reviews require the Git root as working directory")
+        command.insert(1, "--literal-pathspecs")
     tail = ["--", *paths] if paths else ["--"]
-    result = subprocess.run([*command, *tail], capture_output=True, timeout=30, check=True)
+    result = _run_process([*command, *tail], capture_output=True, timeout=30, check=True)
     return result.stdout.decode("utf8")
 
 
@@ -1038,14 +1069,14 @@ def annotate(text, filename=None):
 
 @contextmanager
 def isolated_worktree(diff_mode: str, patch_text: str, baseline=None):
-    repo_root = subprocess.run(
+    repo_root = _run_process(
         ["git", "rev-parse", "--show-toplevel"],
         capture_output=True,
         text=True,
         timeout=15,
         check=True,
     ).stdout.strip()
-    subprocess.run(
+    _run_process(
         ["git", "rev-parse", "--verify", "HEAD"],
         cwd=repo_root,
         capture_output=True,
@@ -1055,7 +1086,7 @@ def isolated_worktree(diff_mode: str, patch_text: str, baseline=None):
     tmp_parent = tempfile.mkdtemp(prefix="pingpong-wt-")
     wt_dir = Path(tmp_parent) / "wt"
     try:
-        subprocess.run(
+        _run_process(
             ["git", "worktree", "add", "--detach", str(wt_dir), "HEAD"],
             cwd=repo_root,
             capture_output=True,
@@ -1064,11 +1095,11 @@ def isolated_worktree(diff_mode: str, patch_text: str, baseline=None):
         )
         if baseline:
             baseline(wt_dir)
-            subprocess.run(
+            _run_process(
                 ["git", "diff", "--quiet", "HEAD", "--"], cwd=wt_dir, check=True, timeout=30
             )
         if diff_mode == "working":
-            staged_patch = subprocess.run(
+            staged_patch = _run_process(
                 ["git", "diff", "--cached", "--binary"],
                 cwd=repo_root,
                 capture_output=True,
@@ -1076,7 +1107,7 @@ def isolated_worktree(diff_mode: str, patch_text: str, baseline=None):
                 check=True,
             ).stdout
             if staged_patch.strip():
-                subprocess.run(
+                _run_process(
                     ["git", "apply", "--whitespace=nowarn", "-"],
                     cwd=wt_dir,
                     input=staged_patch,
@@ -1085,7 +1116,7 @@ def isolated_worktree(diff_mode: str, patch_text: str, baseline=None):
                     check=True,
                 )
         if patch_text.strip():
-            subprocess.run(
+            _run_process(
                 ["git", "apply", "--whitespace=nowarn", "-"],
                 cwd=wt_dir,
                 input=patch_text.encode("utf8"),
@@ -1095,7 +1126,7 @@ def isolated_worktree(diff_mode: str, patch_text: str, baseline=None):
             )
         yield wt_dir
     finally:
-        subprocess.run(
+        _run_process(
             ["git", "worktree", "remove", "--force", str(wt_dir)],
             cwd=repo_root,
             capture_output=True,
@@ -1107,7 +1138,7 @@ def isolated_worktree(diff_mode: str, patch_text: str, baseline=None):
 
 def _pytest(work_dir, *paths):
     # Do not let a child consume MCP requests or write directly to the protocol stream.
-    result = subprocess.run(
+    result = _run_process(
         [sys.executable, "-B", "-m", "pytest", "-q", *paths],
         cwd=work_dir,
         stdin=subprocess.DEVNULL,
@@ -1315,7 +1346,7 @@ def write_sarif(path, report):
         )
     driver = {
         "name": "PingPong Gate",
-        "semanticVersion": "0.4.0",
+        "semanticVersion": "0.4.1",
         "rules": [
             {"id": "PPG-POLICY-001"},
             {"id": "PPG-REVIEW-HOLD"},
@@ -1477,6 +1508,7 @@ def run(args, db, raw, refs, context):
 def _mcp_tools():
     text = {"type": "string", "minLength": 1}
     flag = {"type": "boolean"}
+    status_enum = {"type": "string", "enum": sorted(LEDGER_STATUSES)}
     review = {
         "topic": text,
         "diff": {"type": "string", "enum": ["working", "staged"]},
@@ -1486,14 +1518,136 @@ def _mcp_tools():
         "isolate": flag,
         "ledger": flag,
     }
+    atom = {"type": "string", "pattern": r"^[A-Za-z0-9_.:][A-Za-z0-9_.:-]{0,63}$"}
+    atoms = {"type": "array", "items": atom}
+    claim = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "claim_id": atom,
+            "status": status_enum,
+            "statement": {"type": "string", "minLength": 8},
+            "domain": {**text, "maxLength": 64},
+            "assumptions": atoms,
+            "forbids": atoms,
+            "clauses": {
+                "type": "array",
+                "items": {"type": "array", "items": text, "minItems": 1},
+            },
+            "evidence": {"type": "array", "items": text},
+            "review_id": {"type": ["string", "null"], "minLength": 1},
+        },
+        "required": ["claim_id", "status", "statement"],
+    }
     ledger_tool = {
         "action": {"type": "string", "enum": ["list", "audit", "record"]},
-        "claim": {"type": "object"},
-        "status": {"type": "string", "enum": sorted(LEDGER_STATUSES)},
+        "claim": claim,
+        "status": status_enum,
     }
+    specs = [
+        (
+            "pingpong_review",
+            "5-Turn Adversarial Diff & Design Review",
+            "Send evidence to the model, save a review and run tests if enabled.",
+            review,
+            ["topic"],
+            {
+                "title": "5-Turn Adversarial Diff & Design Review",
+                "readOnlyHint": False,
+                "destructiveHint": True,
+                "idempotentHint": False,
+                "openWorldHint": True,
+            },
+        ),
+        (
+            "pingpong_history",
+            "List Saved Review Sessions",
+            "List recent local reviews.",
+            {},
+            [],
+            {
+                "title": "List Saved Review Sessions",
+                "readOnlyHint": True,
+                "destructiveHint": False,
+                "idempotentHint": True,
+                "openWorldHint": False,
+            },
+        ),
+        (
+            "pingpong_show",
+            "Inspect Saved Review Report",
+            "Read a saved review.",
+            {"review_id": text},
+            ["review_id"],
+            {
+                "title": "Inspect Saved Review Report",
+                "readOnlyHint": True,
+                "destructiveHint": False,
+                "idempotentHint": True,
+                "openWorldHint": False,
+            },
+        ),
+        (
+            "pingpong_ledger_list",
+            "List Epistemic Ledger Claims",
+            "List recorded epistemic ledger claims in read-only mode.",
+            {"status": status_enum},
+            [],
+            {
+                "title": "List Epistemic Ledger Claims",
+                "readOnlyHint": True,
+                "destructiveHint": False,
+                "idempotentHint": True,
+                "openWorldHint": False,
+            },
+        ),
+        (
+            "pingpong_ledger_audit",
+            "Presheaf Global-Section Ledger Audit",
+            "Audit active ledger claims for DPLL global-section consistency and MUS cores.",
+            {},
+            [],
+            {
+                "title": "Presheaf Global-Section Ledger Audit",
+                "readOnlyHint": True,
+                "destructiveHint": False,
+                "idempotentHint": True,
+                "openWorldHint": False,
+            },
+        ),
+        (
+            "pingpong_ledger_record",
+            "Record Epistemic Ledger Claim",
+            "Record or update an epistemic ledger claim under the No-Resurrection Ratchet.",
+            {"claim": claim},
+            ["claim"],
+            {
+                "title": "Record Epistemic Ledger Claim",
+                "readOnlyHint": False,
+                "destructiveHint": True,
+                "idempotentHint": False,
+                "openWorldHint": False,
+            },
+        ),
+        (
+            "pingpong_ledger",
+            "Manage Epistemic Ledger",
+            "Record, list or presheaf-audit epistemic ledger claims.",
+            ledger_tool,
+            ["action"],
+            {
+                "title": "Manage Epistemic Ledger",
+                "readOnlyHint": False,
+                "destructiveHint": True,
+                "idempotentHint": False,
+                "openWorldHint": False,
+            },
+        ),
+    ]
     return {
         name: {
             "name": name,
+            "title": title,
             "description": description,
             "inputSchema": {
                 "type": "object",
@@ -1501,37 +1655,108 @@ def _mcp_tools():
                 "required": required,
                 "additionalProperties": False,
             },
+            "annotations": annotations,
         }
-        for name, description, fields, required in [
-            (
-                "pingpong_review",
-                "Review a topic, file or Git diff in a trusted repo.",
-                review,
-                ["topic"],
-            ),
-            ("pingpong_history", "List recent local reviews.", {}, []),
-            ("pingpong_show", "Read a saved review.", {"review_id": text}, ["review_id"]),
-            (
-                "pingpong_ledger",
-                "Record, list or presheaf-audit epistemic ledger claims.",
-                ledger_tool,
-                ["action"],
-            ),
-        ]
+        for name, title, description, fields, required, annotations in specs
     }
 
 
-def _mcp_call(tools, params, defaults=()):
+def _reserved_name(part: str) -> bool:
+    if hasattr(os.path, "isreserved"):
+        return os.path.isreserved(part)
+    return Path(part).is_reserved()
+
+
+def _mcp_path(value: str | Path) -> Path:
+    """Check each component before following links, including Windows junctions."""
+    root = Path.cwd()
+    path = Path(value)
+    if path.anchor and not path.is_absolute():
+        raise ValueError("ambiguous drive or root in path")
+    path = root / path
+    if not path.is_relative_to(root):
+        raise ValueError("path outside MCP workspace")
+    current = root
+    for part in path.relative_to(root).parts:
+        if (
+            part == ".."
+            or part.casefold().startswith(".env")
+            or part.casefold() == ".git"
+            or ":" in part
+            or (os.name == "nt" and (part.endswith((".", " ")) or _reserved_name(part)))
+        ):
+            raise ValueError("unsafe workspace path")
+        current /= part
+        try:
+            info = current.lstat()
+        except FileNotFoundError:
+            continue
+        if (
+            stat.S_ISLNK(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
+            or (stat.S_ISREG(info.st_mode) and info.st_nlink != 1)
+        ):
+            raise ValueError("links and special files are not allowed in MCP paths")
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise ValueError("path outside MCP workspace")
+    return path
+
+
+def _mcp_output(args, policy):
+    requested = args.get("out_dir", policy.get("out_dir", "sessions"))
+    if not isinstance(requested, str) or not requested.strip():
+        raise ValueError("expected nonempty output directory")
+    target = _mcp_path(requested)
+    if "out_dir" in policy and not target.is_relative_to(_mcp_path(policy["out_dir"])):
+        raise ValueError("outside configured output directory")
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        _mcp_path(target / ("reviews.sqlite3" + suffix))
+
+
+def _mcp_call(tools, params, policy, allow_test_execution):
     name, args = params.get("name"), params.get("arguments", {})
-    if not isinstance(name, str) or name not in tools or not isinstance(args, dict):
-        raise ValueError("unknown tool or invalid arguments")
-    schema = tools[name]["inputSchema"]
+    if (
+        not isinstance(name, str)
+        or name not in tools
+        or not isinstance(args, dict)
+        or params.keys() - {"name", "arguments", "_meta"}
+    ):
+        raise ValueError("unknown tool or malformed call")
+    try:
+        return _mcp_execute(name, args, tools[name]["inputSchema"], policy, allow_test_execution)
+    except ValueError as exc:
+        return {"content": [{"type": "text", "text": str(exc)}], "isError": True}
+    except (OSError, RecursionError):
+        return {"content": [{"type": "text", "text": "Tool execution failed"}], "isError": True}
+
+
+def _mcp_execute(name, args, schema, policy, allow_test_execution):
     if args.keys() - schema["properties"].keys() or not args.keys() >= set(schema["required"]):
         raise ValueError("unexpected or missing tool arguments")
+    _mcp_output(args, policy)
+    if name == "pingpong_review":
+        if "diff" in args and args["diff"] not in ("working", "staged"):
+            raise ValueError("invalid diff mode")
+        if not allow_test_execution and (
+            args.get("gate", policy.get("gate", False))
+            or (policy.get("gen_test") and args.get("isolate", policy.get("isolate")))
+        ):
+            raise ValueError("MCP test execution requires --allow-test-execution at startup")
     argv = ["--history"] if name == "pingpong_history" else []
-    if name == "pingpong_ledger":
-        action = args.get("action")
-        if action == "list":
+    ledger_action = None
+    if name in (
+        "pingpong_ledger",
+        "pingpong_ledger_list",
+        "pingpong_ledger_audit",
+        "pingpong_ledger_record",
+    ):
+        ledger_action = (
+            args.get("action")
+            if name == "pingpong_ledger"
+            else name.removeprefix("pingpong_ledger_")
+        )
+        if ledger_action == "list":
             if "claim" in args:
                 raise ValueError("claim is only valid for record action")
             argv = ["--ledger-list"]
@@ -1540,11 +1765,11 @@ def _mcp_call(tools, params, defaults=()):
                 if not isinstance(status_val, str) or status_val not in LEDGER_STATUSES:
                     raise ValueError("invalid ledger status")
                 argv.append(f"--status={status_val}")
-        elif action == "audit":
+        elif ledger_action == "audit":
             if "claim" in args or "status" in args:
                 raise ValueError("audit action does not accept claim or status")
             argv = ["--ledger-audit"]
-        elif action == "record":
+        elif ledger_action == "record":
             if "status" in args or not isinstance(args.get("claim"), dict):
                 raise ValueError("record action requires a claim object and no status filter")
             payload = json.dumps(args["claim"], ensure_ascii=False, separators=(",", ":"))
@@ -1552,10 +1777,7 @@ def _mcp_call(tools, params, defaults=()):
         else:
             raise ValueError("invalid ledger action")
         if "out_dir" in args:
-            out_val = args["out_dir"]
-            if not isinstance(out_val, str) or not out_val.strip():
-                raise ValueError("expected nonempty text")
-            argv.append(f"--out-dir={out_val}")
+            argv.append(f"--out-dir={args['out_dir']}")
     else:
         for key, value in args.items():
             if key == "path":
@@ -1566,6 +1788,8 @@ def _mcp_call(tools, params, defaults=()):
                     or any(not isinstance(x, str) or not x or x.startswith("-") for x in paths)
                 ):
                     raise ValueError("invalid path")
+                for path in paths:
+                    _mcp_path(path)
                 argv.extend(["--path", *paths])
             elif key in ("gate", "isolate", "ledger"):
                 if not isinstance(value, bool):
@@ -1574,37 +1798,72 @@ def _mcp_call(tools, params, defaults=()):
             else:
                 if not isinstance(value, str) or not value.strip():
                     raise ValueError("expected nonempty text")
+                if key == "evidence":
+                    _mcp_path(value)
                 option = "show" if key == "review_id" else key.replace("_", "-")
                 argv.append(f"--{option}={value}")
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
+        token = _MCP_REQUEST.set(True)
         try:
-            code = main([*defaults, *argv])
+            code = main(argv, mcp_policy=policy)
         except SystemExit:
             code = 2
+        finally:
+            _MCP_REQUEST.reset(token)
     text = out.getvalue()
     if name == "pingpong_review" and text:
         lines = text.splitlines()
         data = json.loads(lines[-1]) if lines[-1].startswith("{") else {"exit_code": code}
         text = json.dumps({**data, "review_id": Path(lines[0]).name})
-    elif (
-        name == "pingpong_history" or (name == "pingpong_ledger" and args.get("action") == "list")
-    ) and code == 0:
+    elif (name == "pingpong_history" or ledger_action == "list") and code == 0:
         text = json.dumps([json.loads(line) for line in text.splitlines() if line.strip()])
-    elif name == "pingpong_ledger" and text:
+    elif ledger_action is not None and text:
         text = text.strip()
-    if code == 2 and err.getvalue():
-        text = err.getvalue().strip()
-    return {"content": [{"type": "text", "text": text}], "isError": code == 2}
+    if code == 2:
+        # Never return captured pytest output, tracebacks, or absolute paths to the client.
+        text = "Tool failed. Check the arguments, local policy, and model availability."
+    failed = code == 2 or (ledger_action == "record" and not json.loads(text)["recorded"])
+    return {"content": [{"type": "text", "text": text}], "isError": failed}
 
 
-def serve_mcp_stdio(instream, outstream, defaults=()):
-    """One JSON-RPC request per line. Keep protocol output separate from CLI diagnostics."""
+MCP_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
+MCP_MAX_LINE = 65536
+
+
+def _finite_number(token):
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError("non-finite JSON number")
+    return value
+
+
+def _mcp_decode(line):
+    line.encode("utf8")  # reject invalid UTF-8 preserved by surrogateescape
+    return json.loads(
+        line,
+        object_pairs_hook=unique_keys,
+        parse_float=_finite_number,
+        parse_constant=_finite_number,
+    )
+
+
+def serve_mcp_stdio(instream, outstream, policy=None, allow_test_execution=False):
+    """Bound each input frame before parsing and drain oversized lines as a unit."""
     tools = _mcp_tools()
-    for line in instream:
+    while line := instream.readline(MCP_MAX_LINE + 1):
         reply = {"jsonrpc": "2.0", "id": None}
         try:
-            req = json.loads(line, object_pairs_hook=unique_keys)
+            if len(line.removesuffix("\n")) > MCP_MAX_LINE:
+                while line and not line.endswith("\n"):
+                    line = instream.readline(MCP_MAX_LINE + 1)
+                raise ValueError("oversized frame")
+            req = _mcp_decode(line)
+        except (json.JSONDecodeError, UnicodeError):
+            reply["error"] = {"code": -32700, "message": "Parse error"}
+        except (ValueError, RecursionError):
+            reply["error"] = {"code": -32600, "message": "Invalid Request"}
+        else:
             if (
                 not isinstance(req, dict)
                 or req.get("jsonrpc") != "2.0"
@@ -1617,33 +1876,55 @@ def serve_mcp_stdio(instream, outstream, defaults=()):
             else:
                 reply["id"] = req["id"]
                 method, params = req["method"], req.get("params", {})
-                if not isinstance(params, dict):
-                    raise ValueError("expected named parameters")
-                if method == "initialize":
+                if not isinstance(params, dict) or not isinstance(params.get("_meta", {}), dict):
+                    reply["error"] = {"code": -32602, "message": "Expected named parameters"}
+                elif method == "initialize":
+                    version = params.get("protocolVersion")
                     reply["result"] = {
-                        "protocolVersion": "2024-11-05",
+                        "protocolVersion": version if version in MCP_VERSIONS else MCP_VERSIONS[-1],
                         "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "pingpong-gate", "version": "0.4.0"},
+                        "serverInfo": {"name": "pingpong-gate", "version": "0.4.1"},
                     }
                 elif method == "ping":
                     reply["result"] = {}
                 elif method == "tools/list":
                     reply["result"] = {"tools": list(tools.values())}
                 elif method == "tools/call":
-                    reply["result"] = _mcp_call(tools, params, defaults)
+                    try:
+                        reply["result"] = _mcp_call(
+                            tools, params, policy or {}, allow_test_execution
+                        )
+                    except ValueError as exc:
+                        reply["error"] = {"code": -32602, "message": str(exc)}
+                    except Exception:
+                        reply["error"] = {"code": -32603, "message": "Internal error"}
                 else:
                     reply["error"] = {"code": -32601, "message": "Method not found"}
-        except json.JSONDecodeError:
-            reply["error"] = {"code": -32700, "message": "Parse error"}
-        except ValueError as exc:
-            reply["error"] = {"code": -32602, "message": str(exc)}
-        except Exception:
-            reply["error"] = {"code": -32603, "message": "Internal error"}
         print(json.dumps(reply), file=outstream, flush=True)
     return 0
 
 
-def main(argv=None):
+def _review_db(root, *, read_only):
+    path = root / "reviews.sqlite3"
+    if read_only and path.exists():
+        return sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)
+    if not read_only:
+        root.mkdir(parents=True, exist_ok=True)
+    # An unused workspace has empty history. Never create a file for a read.
+    db = sqlite3.connect(":memory:" if read_only else path)
+    try:
+        db.execute("""CREATE TABLE IF NOT EXISTS reviews(
+            id TEXT PRIMARY KEY, created TEXT DEFAULT CURRENT_TIMESTAMP,
+            topic TEXT, source TEXT, digest TEXT, state TEXT DEFAULT 'RUNNING',
+            code INTEGER, pytest INTEGER, report TEXT)""")
+        init_ledger_schema(db)
+        return db
+    except Exception:
+        db.close()
+        raise
+
+
+def main(argv=None, *, mcp_policy=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     pre = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     pre.add_argument("--config", default=None)
@@ -1654,6 +1935,11 @@ def main(argv=None):
     group = p.add_mutually_exclusive_group()
     group.add_argument("--diff", choices=["staged", "working"])
     group.add_argument("--mcp", action="store_true", help="Serve MCP tools on stdio")
+    p.add_argument(
+        "--allow-test-execution",
+        action="store_true",
+        help="Allow MCP requests to run pytest in this trusted repository",
+    )
     group.add_argument("--history", action="store_true")
     group.add_argument("--show", metavar="ID")
     group.add_argument("--evidence", help="One trusted UTF-8 source or diff file")
@@ -1701,7 +1987,15 @@ def main(argv=None):
     p.add_argument("--out-dir", default="sessions")
 
     try:
-        policy = load_policy(pre_args.config)
+        if mcp_policy is not None:
+            policy = mcp_policy
+        else:
+            if "--mcp" in argv:
+                if pre_args.config:
+                    _mcp_path(pre_args.config)
+                elif not _mcp_path(".pingpong.toml").is_file():
+                    _mcp_path("pyproject.toml")
+            policy = load_policy(pre_args.config)
     except (OSError, ValueError, tomllib.TOMLDecodeError, re.error) as exc:
         print(f"Review unavailable: {exc}", file=sys.stderr)
         return 2
@@ -1710,6 +2004,8 @@ def main(argv=None):
     p.set_defaults(**defaults)
     args = p.parse_args(argv)
     try:
+        if args.allow_test_execution and not args.mcp:
+            raise ValueError("--allow-test-execution requires --mcp")
         if args.status and not args.ledger_list:
             raise ValueError("--status is only valid with --ledger-list")
         if args.path and not args.diff:
@@ -1722,29 +2018,29 @@ def main(argv=None):
             allowed = standalone | {"--config", "--out-dir", "--status"}
             if args.ledger_audit or args.ledger_record is not None:
                 allowed.add("--sarif")
+            if args.mcp:
+                allowed.add("--allow-test-execution")
             if extra := options - allowed:
                 raise ValueError(f"{sorted(extra)[0]} is not valid with this command")
         if args.mcp:
-            server_defaults = []
-            if args.config is not None:
-                server_defaults.append(f"--config={args.config}")
+            if not args.config and policy.keys() & {"base_url", "reviewer_base_url"}:
+                raise ValueError("MCP model endpoint overrides require an explicit --config")
             if "--out-dir" in options:
-                server_defaults.append(f"--out-dir={args.out_dir}")
-            return serve_mcp_stdio(sys.stdin, sys.stdout, server_defaults)
+                policy["out_dir"] = args.out_dir
+            _mcp_output({}, policy)
+            if hasattr(sys.stdin, "reconfigure"):
+                sys.stdin.reconfigure(encoding="utf8", errors="surrogateescape")
+            return serve_mcp_stdio(sys.stdin, sys.stdout, policy, args.allow_test_execution)
         validate_base_url(args.base_url)
         if args.reviewer_base_url is not None:
             validate_base_url(args.reviewer_base_url)
         if args.seeds is not None:
             check_seeds(args.seeds)
+        claim = parse_claim_payload(args.ledger_record) if args.ledger_record is not None else None
         root = Path(args.out_dir)
-        root.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(root / "reviews.sqlite3")) as db:
+        read_only = bool(args.history or args.show or args.ledger_list or args.ledger_audit)
+        with closing(_review_db(root, read_only=read_only)) as db:
             db.row_factory = sqlite3.Row
-            db.execute("""CREATE TABLE IF NOT EXISTS reviews(
-                id TEXT PRIMARY KEY, created TEXT DEFAULT CURRENT_TIMESTAMP,
-                topic TEXT, source TEXT, digest TEXT, state TEXT DEFAULT 'RUNNING',
-                code INTEGER, pytest INTEGER, report TEXT)""")
-            init_ledger_schema(db)
             if args.ledger_list:
                 for claim in load_ledger_claims(db, args.status):
                     print(json.dumps(claim))
@@ -1759,8 +2055,7 @@ def main(argv=None):
                     write_sarif(args.sarif, payload)
                 print(json.dumps(payload))
                 return code
-            if args.ledger_record is not None:
-                claim = parse_claim_payload(args.ledger_record)
+            if claim is not None:
                 code, payload = record_ledger_claim(db, claim, getattr(args, "exclusion_sets", []))
                 if args.sarif:
                     write_sarif(args.sarif, payload)
